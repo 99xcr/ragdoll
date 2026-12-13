@@ -58,8 +58,7 @@ if getgenv().VestaRS then
     task.wait(0.15)
 end
 
-local CURRENT_VERSION = "v1.7"
-local DISCORD_INVITE = "46JkThWjPB"
+local CURRENT_VERSION = "v1.8"
 
 local Services = setmetatable({}, {
     __index = function(self, Index)
@@ -93,7 +92,6 @@ end
 getgenv().VestaRS = {
     Meta = {
         Version = CURRENT_VERSION,
-        Discord = DISCORD_INVITE,
         Logo = nil,
         ServerName = "Vesta RS",
     },
@@ -6202,1200 +6200,22 @@ VestaRS.HitboxParts = {
     LeftThigh = true, RightThigh = true, Pelvis = true, Chest = true,
 }
 
-local function fetchSource(url)
-    local ok, body = pcall(function() return game:HttpGet(url) end)
-    if ok and type(body) == "string" and #body > 0 then return body end
-    local req = (syn and syn.request) or request or http_request or (http and http.request)
-    if req then
-        local ok2, res = pcall(req, { Url = url, Method = "GET" })
-        if ok2 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            return res.Body
-        end
-    end
-    return nil
-end
 
-local libSource = fetchSource("https://raw.githubusercontent.com/wadhiaubsjdh8yhwda/a/refs/heads/main/lib")
-local libLoader = libSource and loadstring(libSource)
-local lib = libLoader and libLoader()
-if not lib then
-    warn("[Vesta RS] could not load the UI library")
-    return
-end
-
-local CurrentGameName = game.Name
+-- Self-contained UI (no external library / no Discord / no remote loader)
+local CURRENT_GAME = game.Name
 pcall(function()
-    local GameInfo = Services.MarketplaceService:GetProductInfo(game.PlaceId)
-    if GameInfo and type(GameInfo.Name) == "string" and GameInfo.Name ~= "" then
-        CurrentGameName = GameInfo.Name
+    local info = Services.MarketplaceService:GetProductInfo(game.PlaceId)
+    if info and type(info.Name) == "string" and info.Name ~= "" then
+        CURRENT_GAME = info.Name
     end
 end)
-local gameName = "RagdollSoccer"
+
 local isMobile = false
 pcall(function()
     local UIS = Services.UserInputService
     isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 end)
 getgenv().VestaMobile = isMobile
-
-local Window = lib.new({
-    Title = "Vesta RS",
-    Script = CURRENT_VERSION,
-    Build = CurrentGameName .. (isMobile and " · Mobile" or ""),
-    Theme = "Monochrome",
-    NotifyPosition = isMobile and "Top" or "Bottom Right",
-    ConfigFolder = "VestaRS/" .. gameName .. "/configs",
-})
-
-VestaRS.UIController.Window = Window
-
-Window:Category("Main")
-
-local CombatTab = Window:Tab({
-    Name = "Combat",
-    Icon = "lucide:crosshair",
-})
-
-local BallTab = Window:Tab({
-    Name = "Ball",
-    Icon = "lucide:target",
-})
-
-local PlayerTab = Window:Tab({
-    Name = "Player",
-    Icon = "lucide:user-round",
-})
-
-local KeeperTab = Window:Tab({
-    Name = "Keeper",
-    Icon = "lucide:shield-half",
-})
-
-VestaRS.UIController.Tabs.Combat = CombatTab
-VestaRS.UIController.Tabs.Player = PlayerTab
-VestaRS.UIController.Tabs.Ball = BallTab
-VestaRS.UIController.Tabs.Keeper = KeeperTab
-
-local SilentAimSection = CombatTab:Section({
-    Name = "Silent Aim",
-    Icon = "lucide:crosshair",
-    Side = 1,
-})
-
-SilentAimSection:Dropdown({
-    Name = "Silent Aim Target",
-    Description = "Where in the goal shots are aimed.",
-    Options = { "Auto", "Top Right Corner", "Bottom Right Corner", "Top Left Corner", "Bottom Left Corner", "Top Center", "Bottom Center", "Upper Right", "Upper Left", "Lower Right", "Lower Left", "Right Post", "Left Post", "Middle" },
-    Default = { "Auto" },
-    Multi = true,
-    Callback = function(value)
-        VestaRS.Functions.SetSilentTargets(value)
-    end,
-})
-
-SilentAimSection:Slider({
-    Name = "Silent Aim Range",
-    Description = "Max distance from goal to redirect shots.",
-    Min = 20,
-    Max = 300,
-    Suffix = "st",
-    Default = 300,
-    Callback = function(value)
-        getgenv().VestaSilentAim.Range = value
-    end,
-})
-
-SilentAimSection:Toggle({
-    Name = "Silent Aim",
-    Description = "Redirects your shots toward the goal.",
-    Keybind = Enum.KeyCode.H,
-    Default = false,
-    Callback = function(state)
-        local SA = getgenv().VestaSilentAim
-        local forced = VestaRS.Force ~= nil and VestaRS.Force.Active == true
-        if state then
-            local ok = VestaRS.Functions.InstallSilentAim()
-            if not ok then
-                SA.User = false
-                SA.Enabled = forced
-                return
-            end
-            SA.User = true
-            SA.Enabled = true
-        else
-            SA.User = false
-            SA.Enabled = forced
-        end
-    end,
-})
-
-SilentAimSection:Toggle({
-    Name = "Only Goal Shots",
-    Description = "Only redirects shots aimed near the goal.",
-    Default = SilentAimState.OnlyGoalShots,
-    Callback = function(state)
-        local SA = getgenv().VestaSilentAim
-        SA.OnlyGoalShots = state == true
-        SA.Pending = nil
-        SA.StrikeCache = nil
-    end,
-})
-
-SilentAimSection:Slider({
-    Name = "Goal Shot Tolerance",
-    Description = "How loosely a shot counts as goal-bound.",
-    Min = 0,
-    Max = 100,
-    Suffix = "%",
-    Default = 50,
-    Callback = function(value)
-        getgenv().VestaSilentAim.GoalTolerance = value
-        getgenv().VestaSilentAim.Pending = nil
-        getgenv().VestaSilentAim.StrikeCache = nil
-    end,
-})
-
-SilentAimSection:Toggle({
-    Name = "Auto Curve",
-    Description = "Adds curve to shots to beat the keeper.",
-    Default = false,
-    Callback = function(state)
-        getgenv().VestaSilentAim.AutoCurve = state
-    end,
-})
-
-SilentAimSection:Toggle({
-    Name = "Auto Chip (Rushing Keeper)",
-    Description = "Lobs when the keeper is far off their line.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaSilentAim.AutoChip = state
-    end,
-})
-
-SilentAimSection:Slider({
-    Name = "Curve Strength",
-    Description = "How much curve is applied.",
-    Min = 50,
-    Max = 100,
-    Suffix = "%",
-    Default = 100,
-    Callback = function(value)
-        getgenv().VestaSilentAim.CurveAmount = value / 100
-    end,
-})
-
-local PowerSection = CombatTab:Section({
-    Name = "Power",
-    Icon = "lucide:gauge",
-    Side = 2,
-})
-
-PowerSection:Toggle({
-    Name = "Auto Max",
-    Description = "Every kick uses full power.",
-    Keybind = Enum.KeyCode.B,
-    Default = false,
-    Callback = function(state)
-        local MP = getgenv().VestaMaxPower
-        local forced = VestaRS.Force ~= nil and VestaRS.Force.Active == true
-        if state then
-            if not VestaRS.Functions.InstallMaxPower() then
-                MP.User = false
-                MP.Enabled = forced
-                return
-            end
-            MP.User = true
-            MP.Enabled = true
-        else
-            MP.User = false
-            MP.Enabled = forced
-        end
-    end,
-})
-
-local ShootingSection = CombatTab:Section({
-    Name = "Shooting",
-    Icon = "lucide:goal",
-    Side = 2,
-})
-
-ShootingSection:Toggle({
-    Name = "Auto Shoot",
-    Description = "Shoots automatically when in range.",
-    Keybind = Enum.KeyCode.K,
-    Default = false,
-    Callback = function(state)
-        local AS = getgenv().VestaAutoShoot
-        if state then
-            if not VestaRS.Functions.InstallSilentAim() then
-                AS.Enabled = false
-                return
-            end
-            pcall(VestaRS.Functions.InstallMaxPower)
-            AS.Enabled = true
-            VestaRS.Functions.StartAutoShoot()
-        else
-            AS.Enabled = false
-            VestaRS.Functions.StopAutoShoot()
-        end
-    end,
-})
-
-ShootingSection:Slider({
-    Name = "Shoot Distance",
-    Description = "Max distance from goal to auto shoot.",
-    Min = 10,
-    Max = 150,
-    Default = 60,
-    Suffix = "st",
-    Callback = function(value)
-        getgenv().VestaAutoShoot.Range = value
-    end,
-})
-
-local DefenseSection = CombatTab:Section({
-    Name = "Defense",
-    Icon = "lucide:shield-check",
-    Side = 2,
-})
-
-DefenseSection:Toggle({
-    Name = "Auto Guard",
-    Description = "Auto positions you between ball and goal.",
-    Keybind = Enum.KeyCode.M,
-    Default = false,
-    Callback = function(state)
-        local GD = getgenv().VestaGuard
-        GD.Enabled = state
-        if state then
-            VestaRS.Functions.StartGuard()
-        else
-            VestaRS.Functions.StopGuard()
-        end
-    end,
-})
-
-DefenseSection:Slider({
-    Name = "Guard Distance",
-    Description = "How far you stand from the ball.",
-    Min = 2,
-    Max = 20,
-    Suffix = "st",
-    Default = 8,
-    Callback = function(value)
-        getgenv().VestaGuard.Distance = value
-    end,
-})
-
-DefenseSection:Slider({
-    Name = "Guard Prediction",
-    Description = "How far ahead the ball is predicted.",
-    Min = 0.1,
-    Max = 1,
-    Default = 0.35,
-    Suffix = "s",
-    Decimals = 2,
-    Callback = function(value)
-        getgenv().VestaGuard.Predict = value
-    end,
-})
-
-DefenseSection:Slider({
-    Name = "Guard Engage Range",
-    Description = "Distance at which you chase the ball.",
-    Min = 8,
-    Max = 45,
-    Suffix = "st",
-    Default = 22,
-    Callback = function(value)
-        getgenv().VestaGuard.Engage = value
-    end,
-})
-
-DefenseSection:Toggle({
-    Name = "Ignore Teammates",
-    Description = "Doesn't chase teammates with the ball.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaGuard.IgnoreTeammates = state
-    end,
-})
-
-local SkillsSection = CombatTab:Section({
-    Name = "Tricks",
-    Icon = "lucide:wand-sparkles",
-    Side = 1,
-})
-
-SkillsSection:Dropdown({
-    Name = "Trick Select",
-    Description = "Which tricks Auto Tricks will use.",
-    Options = VestaRS.TrickOptions,
-    Default = { "Auto" },
-    Multi = true,
-    Callback = function(value)
-        VestaRS.Functions.SetTrickSelection(value)
-    end,
-})
-
-SkillsSection:Toggle({
-    Name = "Auto Tricks",
-    Description = "Performs tricks automatically.",
-    Default = false,
-    Callback = function(state)
-        local AT = getgenv().VestaAutoTricks
-        if state then
-            if not VestaRS.Functions.InstallSilentAim() then
-                AT.Enabled = false
-                return
-            end
-            pcall(VestaRS.Functions.InstallMaxPower)
-            if not VestaRS.Functions.StartAutoTricks() then
-                AT.Enabled = false
-                return
-            end
-            AT.Enabled = true
-        else
-            AT.Enabled = false
-            VestaRS.Functions.StopAutoTricks()
-        end
-    end,
-})
-
-SkillsSection:Slider({
-    Name = "Tricks Range",
-    Description = "Max distance from goal for tricks.",
-    Min = 20,
-    Max = 120,
-    Default = 70,
-    Suffix = "st",
-    Callback = function(value)
-        getgenv().VestaAutoTricks.Range = value
-    end,
-})
-
-SkillsSection:Slider({
-    Name = "Defender Distance",
-    Description = "Defender distance that triggers a skill.",
-    Min = 6,
-    Max = 30,
-    Default = 16,
-    Suffix = "st",
-    Callback = function(value)
-        getgenv().VestaAutoTricks.Defender = value
-    end,
-})
-
-local DribbleSection = CombatTab:Section({
-    Name = "Dribble",
-    Icon = "lucide:footprints",
-    Side = 1,
-})
-
-DribbleSection:Toggle({
-    Name = "Auto Dribble",
-    Description = "Uses skill moves against nearby defenders.",
-    Default = false,
-    Callback = function(state)
-        local AD = getgenv().VestaAutoDribble
-        if state then
-            if not VestaRS.Functions.SkillModule() then
-                AD.Enabled = false
-                return
-            end
-            AD.Enabled = true
-            VestaRS.Functions.StartAutoDribble()
-        else
-            AD.Enabled = false
-            VestaRS.Functions.StopAutoDribble()
-        end
-    end,
-})
-
-DribbleSection:Slider({
-    Name = "Dribble Range",
-    Description = "Defender distance that triggers dribbling.",
-    Min = 6,
-    Max = 22,
-    Suffix = "st",
-    Default = 14,
-    Callback = function(value)
-        getgenv().VestaAutoDribble.Range = value
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Dribble Evade",
-    Description = "Steers you away from defenders.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.Evade = state
-    end,
-})
-
-DribbleSection:Slider({
-    Name = "Evade Strength",
-    Description = "How hard you steer away.",
-    Min = 30,
-    Max = 120,
-    Suffix = "%",
-    Default = 100,
-    Callback = function(value)
-        getgenv().VestaAutoDribble.EvadeStrength = value / 100
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Skill Chains",
-    Description = "Follows up skills with a second move.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.Chains = state
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Direction Lock",
-    Description = "Holds direction during skills so they don't cancel.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.DirLock = state
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Body Shield",
-    Description = "Angles your body to protect the ball under pressure.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.Shield = state
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Lane Preference",
-    Description = "Biases movement and skills toward the goal lane.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.Lane = state
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "Perfect First Touch",
-    Description = "Soft first touch into space when you receive the ball.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaAutoDribble.FirstTouch = state
-    end,
-})
-
-DribbleSection:Toggle({
-    Name = "God Dribble",
-    Description = "Pushes skills/evade/touch to the maximum (very strong).",
-    Default = false,
-    Callback = function(state)
-        local AD = getgenv().VestaAutoDribble
-        AD.God = state
-        if state then
-            AD.Aggro = true
-            AD.Chains = true
-            AD.Evade = true
-            AD.EvadeStrength = math.max(AD.EvadeStrength or 1, 1.3)
-            AD.Range = math.max(AD.Range or 14, 16)
-            getgenv().VestaLegit = false
-            if AD.Enabled then
-                VestaRS.Functions.StartAutoDribble()
-            end
-        end
-    end,
-})
-
-local CallPassSection = CombatTab:Section({
-    Name = "Pass Assist",
-    Icon = "lucide:locate-fixed",
-    Side = 2,
-})
-
-CallPassSection:Toggle({
-    Name = "Pass Assist",
-    Description = "Aims passes at teammates without hijacking shots/lobs.",
-    Default = false,
-    Callback = function(state)
-        local CP = getgenv().VestaCallPass
-        if state and not VestaRS.Functions.InstallSilentAim() then
-            CP.Enabled = false
-            return
-        end
-        CP.Enabled = state
-        VestaRS.CallPassCache = nil
-    end,
-})
-
-CallPassSection:Dropdown({
-    Name = "Pass Target",
-    Description = "Who to aim passes at.",
-    Options = { "Auto", "Call", "Best" },
-    Default = "Auto",
-    Multi = false,
-    Callback = function(value)
-        local v = type(value) == "table" and (value[1] or next(value)) or value
-        if type(v) == "string" then
-            getgenv().VestaCallPass.Mode = v
-            VestaRS.CallPassCache = nil
-        end
-    end,
-})
-
-CallPassSection:Toggle({
-    Name = "Offside Check",
-    Description = "Skips teammates who would be offside.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaCallPass.Offside = state
-        VestaRS.CallPassCache = nil
-    end,
-})
-
-CallPassSection:Toggle({
-    Name = "Prefer Forward",
-    Description = "Prefers teammates closer to the opponent goal.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaCallPass.PreferForward = state
-        VestaRS.CallPassCache = nil
-    end,
-})
-
-CallPassSection:Slider({
-    Name = "Goal Priority Range",
-    Description = "Inside this range shots/lobs are never redirected to passes.",
-    Min = 0,
-    Max = 100,
-    Suffix = "st",
-    Default = 28,
-    Callback = function(value)
-        getgenv().VestaCallPass.GoalRange = value
-    end,
-})
-
-CallPassSection:Slider({
-    Name = "Pass Range",
-    Description = "Max distance to a teammate for pass assist.",
-    Min = 15,
-    Max = 80,
-    Suffix = "st",
-    Default = 55,
-    Callback = function(value)
-        getgenv().VestaCallPass.MaxRange = value
-        VestaRS.CallPassCache = nil
-    end,
-})
-
-CallPassSection:Slider({
-    Name = "Pass Lead",
-    Description = "How far ahead of the teammate to aim.",
-    Min = 0,
-    Max = 100,
-    Suffix = "%",
-    Default = 45,
-    Callback = function(value)
-        getgenv().VestaCallPass.Lead = value / 100
-    end,
-})
-
-local KeeperSection = KeeperTab:Section({
-    Name = "Goalkeeper",
-    Icon = "lucide:shield-half",
-    Side = 1,
-})
-
-KeeperSection:Toggle({
-    Name = "Auto Goalkeeper",
-    Description = "Controls your keeper automatically.",
-    Default = false,
-    Callback = function(state)
-        local GK = getgenv().VestaKeeper
-        GK.Enabled = state
-        if state then
-            if not VestaRS.Functions.StartKeeper() then
-                GK.Enabled = false
-            end
-        else
-            VestaRS.Functions.StopKeeper()
-        end
-    end,
-})
-
-KeeperSection:Dropdown({
-    Name = "Dive Style",
-    Description = "Direction keeper dives lean toward.",
-    Options = { "Auto", "Lateral", "Back", "Outside" },
-    Default = "Auto",
-    Multi = false,
-    Callback = function(value)
-        local v = type(value) == "table" and (value[1] or next(value)) or value
-        if type(v) == "string" then
-            getgenv().VestaKeeper.DiveStyle = v
-        end
-    end,
-})
-
-KeeperSection:Toggle({
-    Name = "Keeper Dive / Slide",
-    Description = "Allows dives, jumps and slides.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaKeeper.Dive = state
-    end,
-})
-
-KeeperSection:Toggle({
-    Name = "Keeper Rush Out",
-    Description = "Charges out at attackers near goal.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaKeeper.Rush = state
-    end,
-})
-
-KeeperSection:Toggle({
-    Name = "Keeper Gather Loose Balls",
-    Description = "Collects loose balls in the box.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaKeeper.Gather = state
-    end,
-})
-
-KeeperSection:Toggle({
-    Name = "Keeper Poke",
-    Description = "Pokes the ball off nearby carriers.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaKeeper.Poke = state
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Keeper Depth",
-    Description = "How far off the goal line you stand.",
-    Min = 2,
-    Max = 12,
-    Suffix = "st",
-    Default = 4.5,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeper.Depth = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Keeper Dive Range",
-    Description = "Max sideways distance for a dive.",
-    Min = 6,
-    Max = 22,
-    Suffix = "st",
-    Default = 22,
-    Callback = function(value)
-        getgenv().VestaKeeper.DiveRange = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Dive Commit Range",
-    Description = "Max ball distance to start diving.",
-    Min = 15,
-    Max = 90,
-    Suffix = "st",
-    Default = 45,
-    Callback = function(value)
-        getgenv().VestaKeeper.CommitRange = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Keeper Rush Range",
-    Description = "Max distance to rush out.",
-    Min = 15,
-    Max = 60,
-    Suffix = "st",
-    Default = 34,
-    Callback = function(value)
-        getgenv().VestaKeeper.RushRange = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Dive Timing Offset",
-    Description = "Shifts when the dive fires.",
-    Min = 0,
-    Max = 25,
-    Suffix = "cs",
-    Default = 3,
-    Callback = function(value)
-        getgenv().VestaKeeper.Lead = value / 100
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Dive Arm Reach",
-    Description = "Assumed arm reach during dives.",
-    Min = 2,
-    Max = 12,
-    Suffix = "st",
-    Default = 3.4,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeper.ArmReach = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Keeper Stand Reach",
-    Description = "Reach before a dive is needed.",
-    Min = 0.5,
-    Max = 8,
-    Suffix = "st",
-    Default = 2,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeper.StandReach = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Predive Aggression",
-    Description = "Dives earlier on fast shots.",
-    Min = 0,
-    Max = 30,
-    Suffix = "cs",
-    Default = 10,
-    Callback = function(value)
-        getgenv().VestaKeeper.Predive = value / 100
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Long Shot Aggression",
-    Description = "Extra reach on long-range shots.",
-    Min = 0,
-    Max = 100,
-    Suffix = "%",
-    Default = 50,
-    Callback = function(value)
-        getgenv().VestaKeeper.LongAggr = value / 100
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Dive Start Boost",
-    Description = "Extra push at the start of a dive.",
-    Min = 0,
-    Max = 30,
-    Suffix = "st",
-    Default = 10,
-    Callback = function(value)
-        getgenv().VestaKeeper.DiveBoost = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Dive Vertical Reach",
-    Description = "Height tolerance for dive saves.",
-    Min = 1,
-    Max = 8,
-    Suffix = "st",
-    Default = 2.8,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeper.VReach = value
-    end,
-})
-
-KeeperSection:Slider({
-    Name = "Catch Height",
-    Description = "Max ball height the keeper goes for.",
-    Min = 4,
-    Max = 10,
-    Suffix = "st",
-    Default = 6.6,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeper.ReachHeight = value
-    end,
-})
-
-local KeeperBodySection = KeeperTab:Section({
-    Name = "Keeper Body",
-    Icon = "lucide:shield-plus",
-    Side = 2,
-})
-
-KeeperBodySection:Toggle({
-    Name = "Body Expander",
-    Description = "Enlarges keeper hitboxes.",
-    Default = false,
-    Callback = function(state)
-        local B = getgenv().VestaKeeperBody
-        B.Enabled = state
-        if state then
-            if not VestaRS.Functions.StartKeeperBody() then
-                B.Enabled = false
-            end
-        else
-            VestaRS.Functions.StopKeeperBody()
-        end
-    end,
-})
-
-KeeperBodySection:Toggle({
-    Name = "Auto Catch Boost",
-    Description = "Makes catching easier.",
-    Default = false,
-    Callback = function(state)
-        getgenv().VestaKeeperBody.Catch = state
-        VestaRS.Functions.ApplyKeeperBody()
-    end,
-})
-
-KeeperBodySection:Slider({
-    Name = "Torso Hitbox",
-    Description = "Extra torso hitbox size.",
-    Min = 0,
-    Max = 6,
-    Suffix = "st",
-    Default = 1.4,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeperBody.Torso = value
-        VestaRS.Functions.ApplyKeeperBody()
-    end,
-})
-
-KeeperBodySection:Slider({
-    Name = "Arm Hitbox",
-    Description = "Extra arm hitbox size.",
-    Min = 0,
-    Max = 6,
-    Suffix = "st",
-    Default = 1.2,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaKeeperBody.Arm = value
-        VestaRS.Functions.ApplyKeeperBody()
-    end,
-})
-
-local ReachSection = BallTab:Section({
-    Name = "Ball Reach",
-    Icon = "lucide:move-horizontal",
-    Side = 1,
-})
-
-ReachSection:Toggle({
-    Name = "Extended Ball Reach",
-    Description = "Moves you to low balls out of reach.",
-    Default = false,
-    Callback = function(state)
-        local R = getgenv().VestaReach
-        R.Enabled = state
-        if not VestaRS.Functions.ApplyBallReach() then
-            R.Enabled = false
-        end
-    end,
-})
-
-ReachSection:Slider({
-    Name = "Reach Added",
-    Description = "Extra distance added to ball reach.",
-    Min = 1,
-    Max = 8,
-    Suffix = "st",
-    Default = 3,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaReach.Add = value
-    end,
-})
-
-local PickupSection = BallTab:Section({
-    Name = "Ball Pickup",
-    Icon = "lucide:magnet",
-    Side = 1,
-})
-
-PickupSection:Toggle({
-    Name = "Auto Pickup",
-    Description = "Runs to loose balls nearby.",
-    Default = false,
-    Callback = function(state)
-        local AP = getgenv().VestaAutoPickup
-        AP.Enabled = state
-        if state then
-            VestaRS.Functions.StartAutoPickup()
-        else
-            VestaRS.Functions.StopAutoPickup()
-        end
-    end,
-})
-
-PickupSection:Slider({
-    Name = "Pickup Range",
-    Description = "Max distance to chase loose balls.",
-    Min = 5,
-    Max = 60,
-    Suffix = "st",
-    Default = 25,
-    Callback = function(value)
-        getgenv().VestaAutoPickup.Range = value
-    end,
-})
-
-local TrackerSection = BallTab:Section({
-    Name = "Ball Tracker",
-    Icon = "lucide:radar",
-    Side = 2,
-})
-
-local TrackerToggle = TrackerSection:Toggle({
-    Name = "Ball Tracker",
-    Description = "Shows the ball's predicted path.",
-    Keybind = Enum.KeyCode.J,
-    Default = false,
-    Callback = function(state)
-        local T = getgenv().VestaTracker
-        T.Enabled = state
-        if state then
-            if not VestaRS.Functions.StartBallTracker() then
-                T.Enabled = false
-            end
-        else
-            VestaRS.Functions.StopBallTracker()
-        end
-    end,
-})
-
-local trackerColorCallback = function(value)
-    if typeof(value) == "Color3" then
-        getgenv().VestaTracker.Color = value
-    end
-end
-
-local pickerMade = false
-for _, name in ipairs({ "Colorpicker", "ColorPicker" }) do
-    if not pickerMade and TrackerToggle and type(TrackerToggle) == "table" and TrackerToggle[name] then
-        pickerMade = pcall(function()
-            TrackerToggle[name](TrackerToggle, {
-                Name = "Tracker Color",
-                Description = "Color of the tracker line.",
-                Default = getgenv().VestaTracker.Color,
-                Callback = trackerColorCallback,
-            })
-        end)
-    end
-end
-for _, name in ipairs({ "Colorpicker", "ColorPicker" }) do
-    if not pickerMade and TrackerSection[name] then
-        pickerMade = pcall(function()
-            TrackerSection[name](TrackerSection, {
-                Name = "Tracker Color",
-                Description = "Color of the tracker line.",
-                Default = getgenv().VestaTracker.Color,
-                Callback = trackerColorCallback,
-            })
-        end)
-    end
-end
-
-TrackerSection:Slider({
-    Name = "Tracker Refresh",
-    Description = "How often the path updates.",
-    Min = 0.15,
-    Max = 0.6,
-    Default = 0.25,
-    Suffix = "s",
-    Decimals = 2,
-    Callback = function(value)
-        getgenv().VestaTracker.Rate = value
-    end,
-})
-
-local HitboxSection = BallTab:Section({
-    Name = "Tackle Hitbox",
-    Icon = "lucide:scan",
-    Side = 2,
-})
-
-HitboxSection:Toggle({
-    Name = "Hitbox Expander",
-    Description = "Enlarges tackle contact range.",
-    Default = false,
-    Callback = function(state)
-        local HB = getgenv().VestaHitbox
-        HB.Enabled = state
-        if state and not VestaRS.Functions.InstallTackleHitbox() then
-            HB.Enabled = false
-            return
-        end
-        VestaRS.Functions.ApplyTackleHitbox()
-    end,
-})
-
-HitboxSection:Slider({
-    Name = "Hitbox Size",
-    Description = "Size of the tackle hitbox bonus.",
-    Min = 0.2,
-    Max = 3,
-    Suffix = "st",
-    Default = 1.2,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaHitbox.Size = value
-        VestaRS.Functions.ApplyTackleHitbox()
-    end,
-})
-
-local SprintSection = PlayerTab:Section({
-    Name = "Sprint",
-    Icon = "lucide:footprints",
-    Side = 1,
-})
-
-SprintSection:Toggle({
-    Name = "Infinite Sprint",
-    Description = "Keeps you at full sprint speed.",
-    Keybind = Enum.KeyCode.N,
-    Default = false,
-    Callback = function(state)
-        getgenv().VestaSprint.Infinite = state
-        VestaRS.Functions.RefreshRunSpeed()
-    end,
-})
-
-SprintSection:Toggle({
-    Name = "Auto Sprint",
-    Description = "Sprints whenever you move.",
-    Default = false,
-    Callback = function(state)
-        getgenv().VestaSprint.Auto = state
-        if state then
-            VestaRS.Functions.StartAutoSprint()
-        else
-            VestaRS.Functions.StopAutoSprint()
-        end
-    end,
-})
-
-SprintSection:Slider({
-    Name = "Sprint Speed",
-    Description = "Sprint speed multiplier.",
-    Min = 100,
-    Max = 160,
-    Default = 100,
-    Suffix = "%",
-    Callback = function(value)
-        getgenv().VestaSprint.Boost = value / 100
-        VestaRS.Functions.RefreshRunSpeed()
-    end,
-})
-
-local PokeSection = PlayerTab:Section({
-    Name = "Poke",
-    Icon = "lucide:hand",
-    Side = 1,
-})
-
-PokeSection:Toggle({
-    Name = "Auto Poke",
-    Description = "Pokes the ball off nearby carriers.",
-    Default = false,
-    Callback = function(state)
-        local AP = getgenv().VestaAutoPoke
-        AP.Enabled = state
-        if state then
-            VestaRS.Functions.StartAutoPoke()
-        else
-            VestaRS.Functions.StopAutoPoke()
-        end
-    end,
-})
-
-PokeSection:Slider({
-    Name = "Poke Range",
-    Description = "Max distance to poke.",
-    Min = 3,
-    Max = 12,
-    Suffix = "st",
-    Default = 6,
-    Decimals = 1,
-    Callback = function(value)
-        getgenv().VestaAutoPoke.Range = value
-    end,
-})
-
-local RagdollSection = PlayerTab:Section({
-    Name = "Ragdoll",
-    Icon = "lucide:shield",
-    Side = 2,
-})
-
-RagdollSection:Toggle({
-    Name = "Anti-Tackle",
-    Description = "Recovers instantly when tackled.",
-    Default = false,
-    Callback = function(state)
-        if state and not VestaRS.Functions.InstallAntiRagdoll() then
-            VestaRS.Functions.SetAntiTackle(false)
-            return
-        end
-        VestaRS.Functions.SetAntiTackle(state)
-    end,
-})
-
-RagdollSection:Toggle({
-    Name = "Instant Get Up",
-    Description = "Skips the get-up delay after sliding.",
-    Default = false,
-    Callback = function(state)
-        if state and not VestaRS.Functions.InstallAntiRagdoll() then
-            VestaRS.Functions.SetInstantGetUp(false)
-            return
-        end
-        VestaRS.Functions.SetInstantGetUp(state)
-    end,
-})
-
-local CooldownSection = PlayerTab:Section({
-    Name = "Cooldown",
-    Icon = "lucide:timer",
-    Side = 2,
-})
-
-CooldownSection:Toggle({
-    Name = "No Tackle / Poke Cooldown",
-    Description = "Removes slide and poke cooldowns.",
-    Default = false,
-    Callback = function(state)
-        local NC = getgenv().VestaNoCooldown
-        NC.Enabled = state
-        if state then
-            VestaRS.Functions.StartNoCooldown()
-        else
-            VestaRS.Functions.StopNoCooldown()
-        end
-    end,
-})
-
-Window:Category("Settings")
-
-local SettingsTab = Window:Tab({
-    Name = "Settings",
-    Icon = "lucide:settings",
-})
-
-VestaRS.UIController.Tabs.Settings = SettingsTab
 
 getgenv().VestaPerf = getgenv().VestaPerf or {
     Mode = "Ultra Smooth",
@@ -7409,13 +6229,9 @@ getgenv().VestaPerf = getgenv().VestaPerf or {
 function VestaRS.Functions.ApplyGraphics(on)
     pcall(function()
         local ugs = UserSettings():GetService("UserGameSettings")
-        if not ugs then return end
         if on then
             if VestaRS._SavedGfx == nil then
-                VestaRS._SavedGfx = {
-                    qual = ugs.SavedQualityLevel,
-                    msaa = pcall(function() return ugs.MSAAQualityLevel end) and ugs.MSAAQualityLevel or nil,
-                }
+                VestaRS._SavedGfx = { qual = ugs.SavedQualityLevel }
             end
             pcall(function() ugs.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1 end)
             pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
@@ -7427,24 +6243,14 @@ function VestaRS.Functions.ApplyGraphics(on)
             VestaRS._SavedGfx = nil
         end
     end)
-    pcall(function()
-        if on then
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-            settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
-        end
-    end)
 end
 
 function VestaRS.Functions.ApplyPerf(mode)
     local P = getgenv().VestaPerf
-    P.Mode = mode or P.Mode or "Ultra Smooth"
     local F = VestaRS.Functions
+    P.Mode = mode or P.Mode or "Ultra Smooth"
     if P.Mode == "Ultra Smooth" then
-        P.Scale = 5.0
-        P.TickMul = 3.5
-        P.LowFX = true
-        P.NoPreview = true
-        P.LightGraphics = true
+        P.Scale, P.TickMul, P.LowFX, P.NoPreview = 5.0, 3.5, true, true
         VestaRS.DeviceScaleValue = 5.0
         getgenv().VestaBudgetScale = 5.0
         pcall(function()
@@ -7455,582 +6261,479 @@ function VestaRS.Functions.ApplyPerf(mode)
         end)
         F.ApplyGraphics(true)
     elseif P.Mode == "Max FPS" then
-        P.Scale = 3.5
-        P.TickMul = 2.8
-        P.LowFX = true
-        P.NoPreview = true
-        P.LightGraphics = true
+        P.Scale, P.TickMul, P.LowFX, P.NoPreview = 3.5, 2.8, true, true
         VestaRS.DeviceScaleValue = 3.5
         getgenv().VestaBudgetScale = 3.5
-        pcall(function()
-            if getgenv().VestaTracker then
-                getgenv().VestaTracker.Enabled = false
-                F.StopBallTracker()
-            end
-        end)
         F.ApplyGraphics(true)
     elseif P.Mode == "Performance" then
-        P.Scale = 2.2
-        P.TickMul = 2.0
-        P.LowFX = true
-        P.NoPreview = false
-        P.LightGraphics = false
+        P.Scale, P.TickMul, P.LowFX, P.NoPreview = 2.2, 2.0, true, false
         VestaRS.DeviceScaleValue = 2.2
         getgenv().VestaBudgetScale = 2.2
         F.ApplyGraphics(false)
     elseif P.Mode == "Quality" then
-        P.Scale = 1.0
-        P.TickMul = 1.0
-        P.LowFX = false
-        P.NoPreview = false
-        P.LightGraphics = false
+        P.Scale, P.TickMul, P.LowFX, P.NoPreview = 1.0, 1.0, false, false
         VestaRS.DeviceScaleValue = 1.0
         getgenv().VestaBudgetScale = 1.0
         F.ApplyGraphics(false)
-    else -- Balanced
-        P.Scale = nil
-        P.TickMul = 1.25
-        P.LowFX = false
-        P.NoPreview = false
-        P.LightGraphics = false
+    else
+        P.Scale, P.TickMul, P.LowFX, P.NoPreview = nil, 1.25, false, false
         VestaRS.DeviceScaleValue = nil
         getgenv().VestaBudgetScale = nil
         F.ApplyGraphics(false)
     end
     pcall(function()
-        local s = F.DeviceScale()
-        warn(string.format("[Vesta RS] lag mode: %s | scale: %.2f | tick x%.1f", tostring(P.Mode), s, P.TickMul or 1))
-        if F.Notify then
-            F.Notify("Performance", P.Mode .. " — lag reduction active", 3)
-        end
+        warn(string.format("[Vesta RS] lag mode: %s", tostring(P.Mode)))
+        if F.Notify then F.Notify("Performance", tostring(P.Mode), 2) end
     end)
 end
 
-local PerfSection = SettingsTab:Section({
-    Name = "Performance / Lag",
-    Icon = "lucide:gauge",
-    Side = 1,
-})
-
-PerfSection:Dropdown({
-    Name = "Lag Reduction Mode",
-    Description = "Ultra Smooth = maximum FPS, least script lag.",
-    Options = { "Ultra Smooth", "Max FPS", "Performance", "Balanced", "Quality" },
-    Default = "Ultra Smooth",
-    Multi = false,
-    Callback = function(value)
-        local v = type(value) == "table" and (value[1] or next(value)) or value
-        if type(v) == "string" then
-            VestaRS.Functions.ApplyPerf(v)
-        end
-    end,
-})
-
-PerfSection:Toggle({
-    Name = "Low FX (No Tracker)",
-    Description = "Forces ball tracker off and cuts visual extras.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaPerf.LowFX = state
-        if state then
-            pcall(function()
-                if getgenv().VestaTracker then
-                    getgenv().VestaTracker.Enabled = false
-                    VestaRS.Functions.StopBallTracker()
-                end
-            end)
-        end
-    end,
-})
-
-PerfSection:Toggle({
-    Name = "Skip Shot Preview",
-    Description = "Stops background aim preview math (big FPS gain).",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaPerf.NoPreview = state
-    end,
-})
-
-PerfSection:Toggle({
-    Name = "Low Roblox Graphics",
-    Description = "Drops in-game quality level for smoother FPS.",
-    Default = true,
-    Callback = function(state)
-        getgenv().VestaPerf.LightGraphics = state
-        VestaRS.Functions.ApplyGraphics(state)
-    end,
-})
-
-PerfSection:Slider({
-    Name = "CPU Budget Scale",
-    Description = "Higher = far less shot CPU (more FPS).",
-    Min = 100,
-    Max = 600,
-    Suffix = "%",
-    Default = 450,
-    Callback = function(value)
-        local scale = value / 100
-        getgenv().VestaPerf.Scale = scale
-        getgenv().VestaBudgetScale = scale
-        VestaRS.DeviceScaleValue = scale
-    end,
-})
-
-PerfSection:Slider({
-    Name = "Logic Throttle",
-    Description = "Slows auto systems (dribble/poke/guard) for FPS.",
-    Min = 100,
-    Max = 400,
-    Suffix = "%",
-    Default = 320,
-    Callback = function(value)
-        getgenv().VestaPerf.TickMul = value / 100
-    end,
-})
-
--- Apply ultra smooth by default shortly after load
-task.defer(function()
-    VestaRS.Functions.ApplyPerf(getgenv().VestaPerf.Mode or "Ultra Smooth")
-end)
-
-
 function VestaRS.Functions.ApplyMobileDefaults()
     local F = VestaRS.Functions
-    local mobile = getgenv().VestaMobile or F.IsTouch()
-    if not mobile then return end
     getgenv().VestaMobile = true
-    -- Prefer smooth performance on phones
-    local P = getgenv().VestaPerf
-    if P then
-        if not P.UserSet then
-            F.ApplyPerf("Max FPS")
-        end
-    end
-    -- Slightly shorter ranges for touch play
+    F.ApplyPerf("Max FPS")
     local AD = getgenv().VestaAutoDribble
     if AD then
         AD.Range = math.min(AD.Range or 14, 12)
         AD.EvadeStrength = math.min(AD.EvadeStrength or 1, 0.95)
     end
-    local AP = getgenv().VestaAutoPoke
-    if AP then AP.Range = math.min(AP.Range or 6, 5.5) end
     local AS = getgenv().VestaAutoShoot
     if AS then AS.Range = math.min(AS.Range or 60, 42) end
-    pcall(function()
-        F.Notify("Mobile", "Touch layout + FPS defaults applied", 3)
-    end)
+    if F.Notify then F.Notify("Mobile", "Touch + FPS defaults", 3) end
 end
 
 function VestaRS.Functions.ApplyLegitPreset()
     local F = VestaRS.Functions
     getgenv().VestaLegit = true
-
-    -- Silent aim: only clean up already-good shots, modest range, light curve
     local SA = getgenv().VestaSilentAim
-    SA.OnlyGoalShots = true
-    SA.GoalTolerance = 35
-    SA.Range = 55
-    SA.AutoCurve = true
-    SA.CurveAmount = 0.55
-    SA.AutoChip = false -- chips look obvious
+    SA.OnlyGoalShots, SA.Range, SA.AutoCurve, SA.CurveAmount, SA.AutoChip = true, 55, true, 0.55, false
     pcall(F.InstallSilentAim)
-    SA.User = true
-    SA.Enabled = true
-
-    -- No full power every kick
+    SA.User, SA.Enabled = true, true
     local MP = getgenv().VestaMaxPower
-    MP.User = false
-    MP.Enabled = false
-
-    -- No auto laser shooting across the map
+    MP.User, MP.Enabled = false, false
     local AS = getgenv().VestaAutoShoot
     AS.Enabled = false
     pcall(F.StopAutoShoot)
-
-    -- Dribble: human pressure skills + great touch/shield/lane
     local AD = getgenv().VestaAutoDribble
-    AD.Enabled = true
-    AD.Range = 11
-    AD.Evade = true
-    AD.EvadeStrength = 0.75
-    AD.Aggro = false
-    AD.Chains = false -- chains look robotic
-    AD.DirLock = true
-    AD.Shield = true
-    AD.Lane = true
-    AD.FirstTouch = true
+    AD.Enabled, AD.God, AD.Range, AD.Evade, AD.EvadeStrength = true, false, 11, true, 0.75
+    AD.Aggro, AD.Chains, AD.DirLock, AD.Shield, AD.Lane, AD.FirstTouch = false, false, true, true, true, true
     pcall(F.StartAutoDribble)
-
-    -- Tricks off (air spam is obvious)
     local AT = getgenv().VestaAutoTricks
     AT.Enabled = false
     pcall(F.StopAutoTricks)
-
-    -- Pass assist subtle
     local CP = getgenv().VestaCallPass
-    CP.Enabled = true
-    CP.Mode = "Call"
-    CP.Offside = true
-    CP.GoalRange = 32
-    CP.MaxRange = 40
-    CP.Lead = 0.4
-    CP.PreferForward = true
-
-    -- Movement helpers that feel natural
+    CP.Enabled, CP.Mode, CP.Offside, CP.GoalRange, CP.MaxRange, CP.Lead = true, "Call", true, 32, 40, 0.4
     local SP = getgenv().VestaSprint
-    SP.Infinite = false
-    SP.Auto = true
-    SP.Boost = 1.0
+    SP.Infinite, SP.Auto, SP.Boost = false, true, 1.0
     pcall(F.StartAutoSprint)
     pcall(F.RefreshRunSpeed)
-
-    local AP = getgenv().VestaAutoPoke
-    AP.Enabled = false
-    pcall(F.StopAutoPoke)
-
-    -- Soft recovery only (instant every tackle looks sus)
-    pcall(function()
-        F.SetAntiTackle(false)
-        F.SetInstantGetUp(true)
-    end)
-
+    pcall(function() F.SetAntiTackle(false) F.SetInstantGetUp(true) end)
     local NC = getgenv().VestaNoCooldown
     NC.Enabled = false
     pcall(F.StopNoCooldown)
-
-    -- Ball helpers light
     local R = getgenv().VestaReach
-    R.Enabled = true
-    R.Add = 1.5
+    R.Enabled, R.Add = true, 1.5
     pcall(F.ApplyBallReach)
-
     local PU = getgenv().VestaAutoPickup
-    PU.Enabled = true
-    PU.Range = 16
+    PU.Enabled, PU.Range = true, 16
     pcall(F.StartAutoPickup)
-
-    -- No obvious expanders / trackers / auto systems
-    local HB = getgenv().VestaHitbox
-    HB.Enabled = false
+    getgenv().VestaHitbox.Enabled = false
     pcall(F.ApplyTackleHitbox)
-
-    local T = getgenv().VestaTracker
-    T.Enabled = false
+    getgenv().VestaTracker.Enabled = false
     pcall(F.StopBallTracker)
-
-    local GD = getgenv().VestaGuard
-    GD.Enabled = false
+    getgenv().VestaGuard.Enabled = false
     pcall(F.StopGuard)
-
-    local GK = getgenv().VestaKeeper
-    GK.Enabled = false
+    getgenv().VestaKeeper.Enabled = false
     pcall(F.StopKeeper)
+    if getgenv().VestaMobile then F.ApplyPerf("Performance") else F.ApplyPerf("Balanced") end
+    if F.Notify then F.Notify("Legit", "Natural settings — strong but low-key", 4) end
+end
 
-    local KB = getgenv().VestaKeeperBody
-    KB.Enabled = false
-    pcall(F.StopKeeperBody)
-
-    -- Mobile-friendly lag mode without nuking feel
-    local P = getgenv().VestaPerf
-    if P then
-        if getgenv().VestaMobile then
-            F.ApplyPerf("Performance")
-        else
-            F.ApplyPerf("Balanced")
-        end
-        P.LowFX = true
-        P.NoPreview = true
-    end
-
-    pcall(function()
-        F.Notify("Legit", "Natural settings applied — strong but low-key", 4)
-    end)
-    warn("[Vesta RS] Legit preset loaded")
+function VestaRS.Functions.ApplyBestDribble()
+    local F = VestaRS.Functions
+    getgenv().VestaLegit = false
+    local AD = getgenv().VestaAutoDribble
+    AD.Enabled, AD.God, AD.Range, AD.Evade, AD.EvadeStrength = true, true, 16, true, 1.35
+    AD.Aggro, AD.Chains, AD.DirLock, AD.Shield, AD.Lane, AD.FirstTouch = true, true, true, true, true, true
+    pcall(F.StartAutoDribble)
+    local R = getgenv().VestaReach
+    R.Enabled, R.Add = true, 2.5
+    pcall(F.ApplyBallReach)
+    local PU = getgenv().VestaAutoPickup
+    PU.Enabled, PU.Range = true, 22
+    pcall(F.StartAutoPickup)
+    local SP = getgenv().VestaSprint
+    SP.Auto, SP.Boost = true, 1.08
+    pcall(F.StartAutoSprint)
+    pcall(F.RefreshRunSpeed)
+    pcall(function() F.SetAntiTackle(true) F.SetInstantGetUp(true) end)
+    local NC = getgenv().VestaNoCooldown
+    NC.Enabled = true
+    pcall(F.StartNoCooldown)
+    local SA = getgenv().VestaSilentAim
+    SA.User, SA.Enabled, SA.OnlyGoalShots, SA.Range, SA.AutoCurve = true, true, true, 80, true
+    pcall(F.InstallSilentAim)
+    if F.Notify then F.Notify("Best Dribble", "Max touch · shield · skills · evade", 4) end
 end
 
 function VestaRS.Functions.ApplyRagePreset()
     getgenv().VestaLegit = false
     local F = VestaRS.Functions
     local SA = getgenv().VestaSilentAim
-    SA.OnlyGoalShots = false
-    SA.Range = 300
-    SA.GoalTolerance = 50
-    SA.AutoCurve = true
-    SA.CurveAmount = 1
-    SA.AutoChip = true
+    SA.OnlyGoalShots, SA.Range, SA.AutoCurve, SA.CurveAmount, SA.AutoChip = false, 300, true, 1, true
     pcall(F.InstallSilentAim)
-    SA.User = true
-    SA.Enabled = true
-
+    SA.User, SA.Enabled = true, true
     local AD = getgenv().VestaAutoDribble
-    AD.Enabled = true
-    AD.God = true
-    AD.Range = 16
-    AD.Aggro = true
-    AD.Chains = true
-    AD.EvadeStrength = 1.3
-    AD.FirstTouch = true
-    AD.Shield = true
-    AD.Lane = true
-    AD.DirLock = true
+    AD.Enabled, AD.God, AD.Range, AD.Aggro, AD.Chains = true, true, 16, true, true
+    AD.EvadeStrength, AD.FirstTouch, AD.Shield, AD.Lane, AD.DirLock = 1.3, true, true, true, true
     pcall(F.StartAutoDribble)
-
-    pcall(function() F.Notify("Rage", "Full assist profile on", 3) end)
+    if F.Notify then F.Notify("Rage", "Full assist on", 3) end
 end
 
-local PresetSection = SettingsTab:Section({
-    Name = "Presets",
-    Icon = "lucide:sparkles",
-    Side = 2,
-})
-
-PresetSection:Button({
-    Name = "Legit (Recommended)",
-    Description = "Great touch/dribble/aim that still looks human. Hides obvious cheats.",
-    Callback = function()
-        VestaRS.Functions.ApplyLegitPreset()
-    end,
-})
-
-PresetSection:Button({
-    Name = "Mobile Optimize",
-    Description = "Touch-friendly FPS + control defaults for phones.",
-    Callback = function()
-        getgenv().VestaMobile = true
-        VestaRS.Functions.ApplyMobileDefaults()
-        local P = getgenv().VestaPerf
-        if P then P.UserSet = true end
-        VestaRS.Functions.ApplyPerf("Max FPS")
-        VestaRS.Functions.Notify("Mobile", "Optimized for touch + smooth FPS", 3)
-    end,
-})
-
-function VestaRS.Functions.ApplyBestDribble()
+-- Own black & white mobile-friendly menu (no external UI)
+function VestaRS.Functions.BuildOwnUI()
     local F = VestaRS.Functions
-    getgenv().VestaLegit = false
-    local AD = getgenv().VestaAutoDribble
-    AD.Enabled = true
-    AD.God = true
-    AD.Range = 16
-    AD.Evade = true
-    AD.EvadeStrength = 1.35
-    AD.Aggro = true
-    AD.Chains = true
-    AD.DirLock = true
-    AD.Shield = true
-    AD.Lane = true
-    AD.FirstTouch = true
-    pcall(F.StartAutoDribble)
-
-    -- Light ball control helpers that support dribbling
-    local R = getgenv().VestaReach
-    R.Enabled = true
-    R.Add = 2.5
-    pcall(F.ApplyBallReach)
-
-    local PU = getgenv().VestaAutoPickup
-    PU.Enabled = true
-    PU.Range = 22
-    pcall(F.StartAutoPickup)
-
-    local SP = getgenv().VestaSprint
-    SP.Auto = true
-    SP.Boost = 1.08
-    pcall(F.StartAutoSprint)
-    pcall(F.RefreshRunSpeed)
-
+    local pg = LocalPlayer:WaitForChild("PlayerGui")
     pcall(function()
-        F.SetAntiTackle(true)
-        F.SetInstantGetUp(true)
+        local old = pg:FindFirstChild("VestaRS")
+        if old then old:Destroy() end
+    end)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "VestaRS"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.DisplayOrder = 999
+    pcall(function() gui.Parent = game:GetService("CoreGui") end)
+    if not gui.Parent then gui.Parent = pg end
+
+    local scale = Instance.new("UIScale")
+    scale.Scale = isMobile and 0.92 or 1
+    scale.Parent = gui
+
+    local frame = Instance.new("Frame")
+    frame.Name = "Main"
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.Position = UDim2.fromScale(0.5, isMobile and 0.48 or 0.5)
+    frame.Size = isMobile and UDim2.fromOffset(320, 420) or UDim2.fromOffset(340, 460)
+    frame.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+    frame.BorderSizePixel = 0
+    frame.Parent = gui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Color = Color3.fromRGB(220, 220, 220)
+    stroke.Thickness = 1
+    stroke.Transparency = 0.7
+
+    local title = Instance.new("TextLabel")
+    title.BackgroundTransparency = 1
+    title.Size = UDim2.new(1, -50, 0, 36)
+    title.Position = UDim2.fromOffset(14, 6)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.TextColor3 = Color3.fromRGB(245, 245, 245)
+    title.Text = "Vesta RS  " .. tostring(CURRENT_VERSION) .. (isMobile and "  · Mobile" or "")
+    title.Parent = frame
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.fromOffset(30, 30)
+    close.Position = UDim2.new(1, -36, 0, 8)
+    close.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+    close.Text = "X"
+    close.TextColor3 = Color3.fromRGB(240, 240, 240)
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 14
+    close.Parent = frame
+    Instance.new("UICorner", close).CornerRadius = UDim.new(0, 8)
+    close.MouseButton1Click:Connect(function()
+        frame.Visible = not frame.Visible
     end)
 
-    local NC = getgenv().VestaNoCooldown
-    NC.Enabled = true
-    pcall(F.StartNoCooldown)
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.Position = UDim2.fromOffset(10, 44)
+    scroll.Size = UDim2.new(1, -20, 1, -54)
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(180, 180, 180)
+    scroll.CanvasSize = UDim2.fromOffset(0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = frame
 
-    -- Aim still helps finish after the dribble
-    local SA = getgenv().VestaSilentAim
-    SA.User = true
-    SA.Enabled = true
-    SA.OnlyGoalShots = true
-    SA.Range = 80
-    SA.AutoCurve = true
-    pcall(F.InstallSilentAim)
+    local list = Instance.new("UIListLayout")
+    list.Padding = UDim.new(0, 6)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Parent = scroll
 
-    pcall(function()
-        F.Notify("Best Dribble", "Max touch · shield · skills · evade — go dominate", 4)
+    local order = 0
+    local function section(text)
+        order += 1
+        local l = Instance.new("TextLabel")
+        l.LayoutOrder = order
+        l.BackgroundTransparency = 1
+        l.Size = UDim2.new(1, 0, 0, 22)
+        l.Font = Enum.Font.GothamBold
+        l.TextSize = 13
+        l.TextColor3 = Color3.fromRGB(200, 200, 200)
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Text = text
+        l.Parent = scroll
+    end
+
+    local function btn(text, desc, fn)
+        order += 1
+        local b = Instance.new("TextButton")
+        b.LayoutOrder = order
+        b.Size = UDim2.new(1, 0, 0, desc and 48 or 36)
+        b.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+        b.AutoButtonColor = true
+        b.Text = ""
+        b.Parent = scroll
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Position = UDim2.fromOffset(10, 4)
+        t.Size = UDim2.new(1, -20, 0, 18)
+        t.Font = Enum.Font.GothamMedium
+        t.TextSize = 13
+        t.TextColor3 = Color3.fromRGB(245, 245, 245)
+        t.TextXAlignment = Enum.TextXAlignment.Left
+        t.Text = text
+        t.Parent = b
+        if desc then
+            local d = Instance.new("TextLabel")
+            d.BackgroundTransparency = 1
+            d.Position = UDim2.fromOffset(10, 22)
+            d.Size = UDim2.new(1, -20, 0, 20)
+            d.Font = Enum.Font.Gotham
+            d.TextSize = 11
+            d.TextColor3 = Color3.fromRGB(160, 160, 160)
+            d.TextXAlignment = Enum.TextXAlignment.Left
+            d.Text = desc
+            d.Parent = b
+        end
+        b.MouseButton1Click:Connect(function()
+            pcall(fn)
+        end)
+        return b
+    end
+
+    local function toggle(text, get, set)
+        order += 1
+        local row = Instance.new("Frame")
+        row.LayoutOrder = order
+        row.Size = UDim2.new(1, 0, 0, 36)
+        row.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        row.Parent = scroll
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Position = UDim2.fromOffset(10, 0)
+        t.Size = UDim2.new(1, -70, 1, 0)
+        t.Font = Enum.Font.Gotham
+        t.TextSize = 13
+        t.TextColor3 = Color3.fromRGB(235, 235, 235)
+        t.TextXAlignment = Enum.TextXAlignment.Left
+        t.Text = text
+        t.Parent = row
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(52, 26)
+        b.Position = UDim2.new(1, -60, 0.5, -13)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 12
+        b.Parent = row
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        local function paint()
+            local on = get()
+            b.Text = on and "ON" or "OFF"
+            b.BackgroundColor3 = on and Color3.fromRGB(230, 230, 230) or Color3.fromRGB(40, 40, 40)
+            b.TextColor3 = on and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(200, 200, 200)
+        end
+        paint()
+        b.MouseButton1Click:Connect(function()
+            set(not get())
+            paint()
+        end)
+    end
+
+    section("PRESETS")
+    btn("Legit (Recommended)", "Strong but looks human", function() F.ApplyLegitPreset() end)
+    btn("Best Dribble (God)", "Max dribble / touch / skills", function() F.ApplyBestDribble() end)
+    btn("Mobile Optimize", "Touch + smooth FPS", function()
+        getgenv().VestaMobile = true
+        F.ApplyMobileDefaults()
     end)
-    warn("[Vesta RS] Best Dribble profile on")
+    btn("Rage / Full Assist", "Maximum help", function() F.ApplyRagePreset() end)
+
+    section("CORE")
+    toggle("Silent Aim", function()
+        return getgenv().VestaSilentAim.Enabled == true
+    end, function(on)
+        local SA = getgenv().VestaSilentAim
+        if on then
+            if F.InstallSilentAim() then
+                SA.User, SA.Enabled = true, true
+            end
+        else
+            SA.User, SA.Enabled = false, false
+        end
+    end)
+    toggle("Auto Dribble", function()
+        return getgenv().VestaAutoDribble.Enabled == true
+    end, function(on)
+        getgenv().VestaAutoDribble.Enabled = on
+        if on then F.StartAutoDribble() else F.StopAutoDribble() end
+    end)
+    toggle("God Dribble", function()
+        return getgenv().VestaAutoDribble.God == true
+    end, function(on)
+        local AD = getgenv().VestaAutoDribble
+        AD.God = on
+        if on then
+            getgenv().VestaLegit = false
+            AD.Aggro, AD.Chains, AD.Evade = true, true, true
+            AD.EvadeStrength = math.max(AD.EvadeStrength or 1, 1.3)
+            AD.Range = math.max(AD.Range or 14, 16)
+            if AD.Enabled then F.StartAutoDribble() end
+        end
+    end)
+    toggle("Pass Assist", function()
+        return getgenv().VestaCallPass.Enabled == true
+    end, function(on)
+        local CP = getgenv().VestaCallPass
+        if on and not F.InstallSilentAim() then return end
+        CP.Enabled = on
+    end)
+    toggle("Stay Legit", function()
+        return getgenv().VestaLegit == true
+    end, function(on)
+        getgenv().VestaLegit = on
+    end)
+    toggle("First Touch", function()
+        return getgenv().VestaAutoDribble.FirstTouch ~= false
+    end, function(on)
+        getgenv().VestaAutoDribble.FirstTouch = on
+    end)
+    toggle("Skill Chains", function()
+        return getgenv().VestaAutoDribble.Chains ~= false
+    end, function(on)
+        getgenv().VestaAutoDribble.Chains = on
+    end)
+    toggle("Auto Sprint", function()
+        return getgenv().VestaSprint and getgenv().VestaSprint.Auto == true
+    end, function(on)
+        getgenv().VestaSprint.Auto = on
+        if on then F.StartAutoSprint() else F.StopAutoSprint() end
+    end)
+
+    section("PERFORMANCE")
+    btn("Ultra Smooth", "Max FPS / least lag", function() F.ApplyPerf("Ultra Smooth") end)
+    btn("Max FPS", nil, function() F.ApplyPerf("Max FPS") end)
+    btn("Performance", nil, function() F.ApplyPerf("Performance") end)
+    btn("Balanced", nil, function() F.ApplyPerf("Balanced") end)
+
+    section("INFO")
+    order += 1
+    local info = Instance.new("TextLabel")
+    info.LayoutOrder = order
+    info.BackgroundTransparency = 1
+    info.Size = UDim2.new(1, 0, 0, 48)
+    info.Font = Enum.Font.Gotham
+    info.TextSize = 11
+    info.TextColor3 = Color3.fromRGB(140, 140, 140)
+    info.TextWrapped = true
+    info.TextXAlignment = Enum.TextXAlignment.Left
+    info.Text = "Private build · no Discord · no external UI load · " .. tostring(CURRENT_GAME)
+    info.Parent = scroll
+
+    -- Open button if closed
+    local openBtn = Instance.new("TextButton")
+    openBtn.Name = "Open"
+    openBtn.AnchorPoint = Vector2.new(1, 0.5)
+    openBtn.Position = UDim2.new(1, -12, 0.5, 0)
+    openBtn.Size = UDim2.fromOffset(44, 44)
+    openBtn.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+    openBtn.Text = "VR"
+    openBtn.Font = Enum.Font.GothamBold
+    openBtn.TextSize = 14
+    openBtn.TextColor3 = Color3.fromRGB(245, 245, 245)
+    openBtn.Parent = gui
+    Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
+    Instance.new("UIStroke", openBtn).Color = Color3.fromRGB(200, 200, 200)
+    openBtn.MouseButton1Click:Connect(function()
+        frame.Visible = true
+    end)
+
+    -- Drag (mouse + touch)
+    local dragging, dragStart, startPos
+    local function begin(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end
+    frame.InputBegan:Connect(begin)
+    title.InputBegan:Connect(begin)
+    Services.UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            local d = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+
+    VestaRS.UIController.Window = { Gui = gui, Frame = frame }
+    return gui
 end
 
-PresetSection:Button({
-    Name = "Best Dribble (God)",
-    Description = "Max dribbling: skills, shield, touch, evade, chains. Very strong.",
-    Callback = function()
-        VestaRS.Functions.ApplyBestDribble()
-    end,
-})
+function VestaRS.Functions.Notify(title, content, duration)
+    duration = duration or 3
+    local gui = VestaRS.UIController and VestaRS.UIController.Window and VestaRS.UIController.Window.Gui
+    if not gui then
+        warn("[Vesta RS] " .. tostring(title) .. (content and (": " .. tostring(content)) or ""))
+        return
+    end
+    local n = Instance.new("Frame")
+    n.AnchorPoint = Vector2.new(0.5, 0)
+    n.Position = UDim2.new(0.5, 0, 0, isMobile and 20 or 40)
+    n.Size = UDim2.fromOffset(260, 52)
+    n.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
+    n.Parent = gui
+    Instance.new("UICorner", n).CornerRadius = UDim.new(0, 10)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Position = UDim2.fromOffset(12, 6)
+    t.Size = UDim2.new(1, -24, 0, 18)
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = 13
+    t.TextColor3 = Color3.fromRGB(245, 245, 245)
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    t.Text = tostring(title or "Vesta RS")
+    t.Parent = n
+    local c = Instance.new("TextLabel")
+    c.BackgroundTransparency = 1
+    c.Position = UDim2.fromOffset(12, 26)
+    c.Size = UDim2.new(1, -24, 0, 18)
+    c.Font = Enum.Font.Gotham
+    c.TextSize = 12
+    c.TextColor3 = Color3.fromRGB(180, 180, 180)
+    c.TextXAlignment = Enum.TextXAlignment.Left
+    c.Text = tostring(content or "")
+    c.Parent = n
+    task.delay(duration, function()
+        pcall(function() n:Destroy() end)
+    end)
+end
 
-PresetSection:Button({
-    Name = "Rage / Full Assist",
-    Description = "Maximum help (more obvious).",
-    Callback = function()
-        VestaRS.Functions.ApplyRagePreset()
-    end,
-})
-
-PresetSection:Toggle({
-    Name = "Stay Legit",
-    Description = "Adaptive help: more under pressure, less when open. Rate-limits assists.",
-    Default = false,
-    Callback = function(state)
-        getgenv().VestaLegit = state == true
-    end,
-})
-
-Window:BuildSettings(SettingsTab)
-
--- Auto mobile pass after UI is up
+VestaRS.Functions.BuildOwnUI()
+task.spawn(VestaRS.Functions.CapabilityReport)
 task.defer(function()
+    VestaRS.Functions.ApplyPerf(getgenv().VestaPerf.Mode or "Ultra Smooth")
     if getgenv().VestaMobile or VestaRS.Functions.IsTouch() then
         VestaRS.Functions.ApplyMobileDefaults()
     end
+    VestaRS.Functions.Notify("Vesta RS", "Private build " .. tostring(CURRENT_VERSION) .. " — no external UI", 4)
 end)
-
-
--- Invalidate caches and re-apply live features after death / character swap
-function VestaRS.Functions.OnCharacter(char)
-    VestaRS.BallRef = nil
-    VestaRS.MannequinClientRef = nil
-    VestaRS.SkillRef = nil
-    VestaRS.MannequinSnap = nil
-    VestaRS.GoalCache = nil
-    VestaRS.KeeperGoalCache = nil
-    VestaRS.ClientModules = nil
-    VestaRS.ShotEnvCache = nil
-    VestaRS.PausedChar = nil
-    VestaRS.CallPassCache = nil
-    VestaRS.TrickActive = false
-    VestaRS.ShotNext = 0
-    VestaRS.SkillUntil = 0
-    task.defer(function()
-        if not char or not char.Parent then return end
-        local F = VestaRS.Functions
-        pcall(function()
-            if getgenv().VestaSilentAim and getgenv().VestaSilentAim.User then
-                F.InstallSilentAim()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaMaxPower and getgenv().VestaMaxPower.User then
-                F.InstallMaxPower()
-            end
-        end)
-        pcall(function()
-            local AR = getgenv().VestaAntiRagdoll
-            if AR and (AR.Tackle or AR.GetUp) then
-                F.InstallAntiRagdoll()
-                F.RefreshAntiRagdoll()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaNoCooldown and getgenv().VestaNoCooldown.Enabled then
-                F.StartNoCooldown()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaReach and getgenv().VestaReach.Enabled then
-                F.ApplyBallReach()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaAutoPickup and getgenv().VestaAutoPickup.Enabled then
-                F.StartAutoPickup()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaAutoDribble and getgenv().VestaAutoDribble.Enabled then
-                F.StartAutoDribble()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaAutoPoke and getgenv().VestaAutoPoke.Enabled then
-                F.StartAutoPoke()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaSprint and (getgenv().VestaSprint.Infinite or (getgenv().VestaSprint.Boost or 1) > 1) then
-                F.RefreshRunSpeed()
-            end
-            if getgenv().VestaSprint and getgenv().VestaSprint.Auto then
-                F.StartAutoSprint()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaGuard and getgenv().VestaGuard.Enabled then
-                F.StartGuard()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaKeeper and getgenv().VestaKeeper.Enabled then
-                F.StartKeeper()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaKeeperBody and getgenv().VestaKeeperBody.Enabled then
-                F.StartKeeperBody()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaTracker and getgenv().VestaTracker.Enabled then
-                F.StartBallTracker()
-            end
-        end)
-        pcall(function()
-            if getgenv().VestaHitbox and getgenv().VestaHitbox.Enabled then
-                F.InstallTackleHitbox()
-                F.ApplyTackleHitbox()
-            end
-        end)
-        pcall(function()
-            local AS = getgenv().VestaAutoShoot
-            local AT = getgenv().VestaAutoTricks
-            if (AS and AS.Enabled) or (AT and AT.Enabled) then
-                F.InstallSilentAim()
-                if AS and AS.Enabled then F.StartAutoShoot() end
-                if AT and AT.Enabled then F.StartAutoTricks() end
-            end
-        end)
-    end)
-end
-
-do
-    local conn = LocalPlayer.CharacterAdded:Connect(function(char)
-        VestaRS.Functions.OnCharacter(char)
-    end)
-    VestaRS.ConnectionController.Insert(conn)
-    if LocalPlayer.Character then
-        task.defer(VestaRS.Functions.OnCharacter, LocalPlayer.Character)
-    end
-end
-
--- Soft notify helper (uses UI library if available)
-function VestaRS.Functions.Notify(title, content, duration)
-    local win = VestaRS.UIController and VestaRS.UIController.Window
-    if win and type(win.Notify) == "function" then
-        pcall(win.Notify, win, {
-            Title = title or "Vesta RS",
-            Content = content or "",
-            Duration = duration or 3,
-        })
-        return
-    end
-    warn("[Vesta RS] " .. tostring(title or "") .. (content and (": " .. tostring(content)) or ""))
-end
-
-task.spawn(VestaRS.Functions.CapabilityReport)
-task.defer(function()
-    VestaRS.Functions.Notify("Vesta RS", "Loaded " .. tostring(CURRENT_VERSION) .. " — black & white build", 4)
-end)
-return Window
