@@ -58,7 +58,7 @@ if getgenv().VestaRS then
     task.wait(0.15)
 end
 
-local CURRENT_VERSION = "v1.9"
+local CURRENT_VERSION = "v2.0"
 
 local Services = setmetatable({}, {
     __index = function(self, Index)
@@ -6281,6 +6281,337 @@ function VestaRS.Functions.ApplyBestDribble()
 end
 
 
+
+-- ===================== ESP + Config =====================
+getgenv().VestaESP = getgenv().VestaESP or {
+    Enabled = false,
+    Ball = true,
+    Players = true,
+    Names = true,
+    BallColor = Color3.fromRGB(255, 230, 0),
+    EnemyColor = Color3.fromRGB(255, 60, 60),
+    TeamColor = Color3.fromRGB(60, 140, 255),
+    MaxDist = 500,
+}
+
+getgenv().VestaConfig = getgenv().VestaConfig or {
+    Folder = "VestaRS/RagdollSoccer/configs",
+    AutoLoad = true,
+    Last = "default",
+}
+
+local function colorToTable(c)
+    if typeof(c) ~= "Color3" then return {1,1,1} end
+    return { c.R, c.G, c.B }
+end
+local function tableToColor(t)
+    if type(t) ~= "table" then return Color3.new(1,1,1) end
+    return Color3.new(t[1] or 1, t[2] or 1, t[3] or 1)
+end
+
+function VestaRS.Functions.ConfigPath(name)
+    local folder = getgenv().VestaConfig.Folder or "VestaRS/RagdollSoccer/configs"
+    name = tostring(name or "default"):gsub("[^%w%-%_]", "")
+    if name == "" then name = "default" end
+    return folder .. "/" .. name .. ".json"
+end
+
+function VestaRS.Functions.ConfigSnapshot()
+    local function grab(t)
+        if type(t) ~= "table" then return nil end
+        local out = {}
+        for k, v in pairs(t) do
+            local tk = type(v)
+            if tk == "number" or tk == "string" or tk == "boolean" then
+                out[k] = v
+            elseif typeof(v) == "Color3" then
+                out[k] = { __color = true, r = v.R, g = v.G, b = v.B }
+            end
+        end
+        return out
+    end
+    return {
+        SilentAim = grab(getgenv().VestaSilentAim),
+        AutoDribble = grab(getgenv().VestaAutoDribble),
+        CallPass = grab(getgenv().VestaCallPass),
+        AutoShoot = grab(getgenv().VestaAutoShoot),
+        Reach = grab(getgenv().VestaReach),
+        Sprint = grab(getgenv().VestaSprint),
+        AutoPickup = grab(getgenv().VestaAutoPickup),
+        Guard = grab(getgenv().VestaGuard),
+        ESP = grab(getgenv().VestaESP),
+        Perf = grab(getgenv().VestaPerf),
+        Legit = getgenv().VestaLegit == true,
+        MaxPower = grab(getgenv().VestaMaxPower),
+        Tracker = grab(getgenv().VestaTracker),
+    }
+end
+
+function VestaRS.Functions.ConfigApply(data)
+    if type(data) ~= "table" then return false end
+    local function merge(dstName, src)
+        if type(src) ~= "table" then return end
+        local dst = getgenv()[dstName]
+        if type(dst) ~= "table" then return end
+        for k, v in pairs(src) do
+            if type(v) == "table" and v.__color then
+                dst[k] = Color3.new(v.r or 1, v.g or 1, v.b or 1)
+            elseif type(v) ~= "table" then
+                dst[k] = v
+            end
+        end
+    end
+    merge("VestaSilentAim", data.SilentAim)
+    merge("VestaAutoDribble", data.AutoDribble)
+    merge("VestaCallPass", data.CallPass)
+    merge("VestaAutoShoot", data.AutoShoot)
+    merge("VestaReach", data.Reach)
+    merge("VestaSprint", data.Sprint)
+    merge("VestaAutoPickup", data.AutoPickup)
+    merge("VestaGuard", data.Guard)
+    merge("VestaESP", data.ESP)
+    merge("VestaPerf", data.Perf)
+    merge("VestaMaxPower", data.MaxPower)
+    merge("VestaTracker", data.Tracker)
+    if data.Legit ~= nil then getgenv().VestaLegit = data.Legit == true end
+    -- re-apply live systems
+    local F = VestaRS.Functions
+    pcall(function()
+        if getgenv().VestaSilentAim.Enabled then F.InstallSilentAim() end
+        if getgenv().VestaAutoDribble.Enabled then F.StartAutoDribble() else F.StopAutoDribble() end
+        if getgenv().VestaESP.Enabled then F.StartESP() else F.StopESP() end
+        if getgenv().VestaReach.Enabled then F.ApplyBallReach() end
+        if getgenv().VestaAutoPickup.Enabled then F.StartAutoPickup() end
+        if getgenv().VestaSprint and getgenv().VestaSprint.Auto then F.StartAutoSprint() end
+        if data.Perf and data.Perf.Mode then F.ApplyPerf(data.Perf.Mode) end
+    end)
+    return true
+end
+
+function VestaRS.Functions.ConfigSave(name)
+    name = name or getgenv().VestaConfig.Last or "default"
+    local path = VestaRS.Functions.ConfigPath(name)
+    local folder = getgenv().VestaConfig.Folder
+    if isfolder and not isfolder(folder) then
+        pcall(makefolder, "VestaRS")
+        pcall(makefolder, "VestaRS/RagdollSoccer")
+        pcall(makefolder, folder)
+    end
+    local ok, payload = pcall(function()
+        return game:GetService("HttpService"):JSONEncode(VestaRS.Functions.ConfigSnapshot())
+    end)
+    if not ok then return false, payload end
+    if writefile then
+        local wok, err = pcall(writefile, path, payload)
+        if not wok then return false, err end
+    else
+        getgenv().VestaConfigStore = getgenv().VestaConfigStore or {}
+        getgenv().VestaConfigStore[name] = payload
+    end
+    getgenv().VestaConfig.Last = name
+    -- remember last name
+    if writefile then
+        pcall(writefile, folder .. "/_autoload.txt", name)
+    end
+    return true
+end
+
+function VestaRS.Functions.ConfigLoad(name)
+    name = name or getgenv().VestaConfig.Last or "default"
+    local path = VestaRS.Functions.ConfigPath(name)
+    local raw
+    if isfile and isfile(path) and readfile then
+        local ok, body = pcall(readfile, path)
+        if ok then raw = body end
+    elseif getgenv().VestaConfigStore and getgenv().VestaConfigStore[name] then
+        raw = getgenv().VestaConfigStore[name]
+    end
+    if type(raw) ~= "string" or #raw < 2 then return false, "missing" end
+    local ok, data = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(raw)
+    end)
+    if not ok or type(data) ~= "table" then return false, data end
+    getgenv().VestaConfig.Last = name
+    return VestaRS.Functions.ConfigApply(data)
+end
+
+function VestaRS.Functions.ConfigDelete(name)
+    name = name or getgenv().VestaConfig.Last or "default"
+    local path = VestaRS.Functions.ConfigPath(name)
+    if isfile and isfile(path) and delfile then
+        pcall(delfile, path)
+    end
+    if getgenv().VestaConfigStore then
+        getgenv().VestaConfigStore[name] = nil
+    end
+    return true
+end
+
+function VestaRS.Functions.ConfigList()
+    local list = {}
+    local folder = getgenv().VestaConfig.Folder
+    if listfiles and isfolder and isfolder(folder) then
+        local ok, files = pcall(listfiles, folder)
+        if ok and type(files) == "table" then
+            for _, f in ipairs(files) do
+                local n = tostring(f):match("([^/\\]+)%.json$")
+                if n then list[#list + 1] = n end
+            end
+        end
+    elseif getgenv().VestaConfigStore then
+        for n in pairs(getgenv().VestaConfigStore) do
+            list[#list + 1] = n
+        end
+    end
+    if #list == 0 then list[1] = "default" end
+    table.sort(list)
+    return list
+end
+
+function VestaRS.Functions.StopESP()
+    local st = VestaRS.ESPState
+    VestaRS.ESPState = nil
+    if st then
+        if st.Conn then pcall(function() st.Conn:Disconnect() end) end
+        for _, obj in pairs(st.Objects or {}) do
+            pcall(function() obj:Destroy() end)
+        end
+    end
+end
+
+function VestaRS.Functions.StartESP()
+    local F = VestaRS.Functions
+    F.StopESP()
+    local cfg = getgenv().VestaESP
+    if not cfg.Enabled then return false end
+    local st = { Objects = {}, Acc = 0 }
+    VestaRS.ESPState = st
+
+    local function ensureHighlight(model, key, color)
+        local h = st.Objects[key]
+        if h and h.Parent then
+            h.FillColor = color
+            h.OutlineColor = color
+            h.Enabled = true
+            return h
+        end
+        h = Instance.new("Highlight")
+        h.Name = "VestaESP"
+        h.Adornee = model
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.FillTransparency = 0.65
+        h.OutlineTransparency = 0
+        h.FillColor = color
+        h.OutlineColor = color
+        h.Parent = model
+        st.Objects[key] = h
+        return h
+    end
+
+    local function ensureName(model, key, text, color)
+        local bb = st.Objects[key]
+        if not (bb and bb.Parent) then
+            bb = Instance.new("BillboardGui")
+            bb.Name = "VestaESPName"
+            bb.AlwaysOnTop = true
+            bb.Size = UDim2.fromOffset(160, 20)
+            bb.StudsOffset = Vector3.new(0, 3.2, 0)
+            bb.MaxDistance = cfg.MaxDist or 500
+            local tl = Instance.new("TextLabel")
+            tl.Name = "T"
+            tl.BackgroundTransparency = 1
+            tl.Size = UDim2.fromScale(1, 1)
+            tl.Font = Enum.Font.GothamBold
+            tl.TextSize = 14
+            tl.TextStrokeTransparency = 0.4
+            tl.Parent = bb
+            bb.Parent = model
+            st.Objects[key] = bb
+        end
+        local root = model:FindFirstChild("Root") or model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+        if root then bb.Adornee = root end
+        local tl = bb:FindFirstChild("T")
+        if tl then
+            tl.Text = text
+            tl.TextColor3 = color
+        end
+        bb.Enabled = true
+        return bb
+    end
+
+    local function clearUnused(active)
+        for key, obj in pairs(st.Objects) do
+            if not active[key] then
+                pcall(function() obj:Destroy() end)
+                st.Objects[key] = nil
+            end
+        end
+    end
+
+    st.Conn = RunService.RenderStepped:Connect(function(dt)
+        st.Acc += dt
+        if st.Acc < 0.12 then return end
+        st.Acc = 0
+        if not getgenv().VestaESP.Enabled then return end
+        local c = getgenv().VestaESP
+        local active = {}
+        local myChar = LocalPlayer.Character
+        local myTeam = myChar and myChar:GetAttribute("Team")
+
+        -- Ball ESP (bright yellow outline)
+        if c.Ball ~= false then
+            local ball = F.GetBall()
+            if ball then
+                local key = "ball"
+                active[key] = true
+                local col = c.BallColor or Color3.fromRGB(255, 230, 0)
+                local h = ensureHighlight(ball, key, col)
+                h.FillTransparency = 0.35
+                h.OutlineTransparency = 0
+            end
+        end
+
+        -- Players ESP
+        if c.Players ~= false then
+            for _, model in ipairs(Services.CollectionService:GetTagged("MannequinCharacter")) do
+                if model ~= myChar and model:IsA("Model") then
+                    local team = model:GetAttribute("Team")
+                    local isEnemy = type(team) == "string" and type(myTeam) == "string" and team ~= myTeam
+                    local col
+                    if isEnemy then
+                        col = c.EnemyColor or Color3.fromRGB(255, 60, 60)
+                    else
+                        col = c.TeamColor or Color3.fromRGB(60, 140, 255)
+                    end
+                    -- fallback by attribute color if team unknown
+                    if type(team) ~= "string" then
+                        col = c.EnemyColor or Color3.fromRGB(255, 60, 60)
+                    end
+                    local key = "p_" .. model:GetDebugId()
+                    active[key] = true
+                    ensureHighlight(model, key, col)
+                    if c.Names ~= false then
+                        local nkey = "n_" .. model:GetDebugId()
+                        active[nkey] = true
+                        local name = model:GetAttribute("Username") or model:GetAttribute("DisplayName") or model.Name
+                        -- try player name from UserId
+                        local uid = model:GetAttribute("UserId") or model:GetAttribute("PlayerId")
+                        if type(uid) == "number" then
+                            local plr = Players:GetPlayerByUserId(uid)
+                            if plr then name = plr.DisplayName or plr.Name end
+                        end
+                        ensureName(model, nkey, tostring(name), col)
+                    end
+                end
+            end
+        end
+        clearUnused(active)
+    end)
+    VestaRS.ConnectionController.Insert(st.Conn)
+    VestaRS.ConnectionController.Insert({ Disconnect = function() F.StopESP() end })
+    return true
+end
+
 local function fetchSource(url)
     local ok, body = pcall(function() return game:HttpGet(url) end)
     if ok and type(body) == "string" and #body > 0 then return body end
@@ -7385,6 +7716,193 @@ PerfSection:Dropdown({
 })
 
 
+
+-- Visuals / ESP
+Window:Category("Visuals")
+local VisualsTab = Window:Tab({
+    Name = "ESP",
+    Icon = "lucide:eye",
+})
+VestaRS.UIController.Tabs.ESP = VisualsTab
+
+local EspSection = VisualsTab:Section({
+    Name = "ESP",
+    Icon = "lucide:scan",
+    Side = 1,
+})
+
+EspSection:Toggle({
+    Name = "Master ESP",
+    Description = "Outlines players and the ball.",
+    Default = false,
+    Callback = function(state)
+        getgenv().VestaESP.Enabled = state
+        if state then
+            VestaRS.Functions.StartESP()
+        else
+            VestaRS.Functions.StopESP()
+        end
+    end,
+})
+
+EspSection:Toggle({
+    Name = "Ball ESP",
+    Description = "Bright yellow outline on the ball.",
+    Default = true,
+    Callback = function(state)
+        getgenv().VestaESP.Ball = state
+    end,
+})
+
+EspSection:Toggle({
+    Name = "Player ESP",
+    Description = "Outline everyone except you.",
+    Default = true,
+    Callback = function(state)
+        getgenv().VestaESP.Players = state
+    end,
+})
+
+EspSection:Toggle({
+    Name = "Names",
+    Description = "Show player names above heads.",
+    Default = true,
+    Callback = function(state)
+        getgenv().VestaESP.Names = state
+    end,
+})
+
+local ColorSection = VisualsTab:Section({
+    Name = "ESP Colors",
+    Icon = "lucide:palette",
+    Side = 2,
+})
+
+pcall(function()
+    ColorSection:Colorpicker({
+        Name = "Ball Color",
+        Default = getgenv().VestaESP.BallColor,
+        Callback = function(v)
+            if typeof(v) == "Color3" then getgenv().VestaESP.BallColor = v end
+        end,
+    })
+end)
+pcall(function()
+    ColorSection:Colorpicker({
+        Name = "Enemy Color",
+        Default = getgenv().VestaESP.EnemyColor,
+        Callback = function(v)
+            if typeof(v) == "Color3" then getgenv().VestaESP.EnemyColor = v end
+        end,
+    })
+end)
+pcall(function()
+    ColorSection:Colorpicker({
+        Name = "Teammate Color",
+        Default = getgenv().VestaESP.TeamColor,
+        Callback = function(v)
+            if typeof(v) == "Color3" then getgenv().VestaESP.TeamColor = v end
+        end,
+    })
+end)
+
+-- Config management
+local ConfigSection = SettingsTab:Section({
+    Name = "Configs",
+    Icon = "lucide:save",
+    Side = 1,
+})
+
+local configName = getgenv().VestaConfig.Last or "default"
+
+ConfigSection:Input({
+    Name = "Config Name",
+    Default = configName,
+    Placeholder = "default",
+    Callback = function(value)
+        if type(value) == "string" and #value > 0 then
+            configName = value
+            getgenv().VestaConfig.Last = value
+        end
+    end,
+})
+
+ConfigSection:Button({
+    Name = "Save Config",
+    Description = "Save current settings to file.",
+    Callback = function()
+        local ok, err = VestaRS.Functions.ConfigSave(configName)
+        pcall(function()
+            Window:Notify({
+                Title = "Config",
+                Content = ok and ("Saved: " .. tostring(configName)) or ("Save failed: " .. tostring(err)),
+                Duration = 3,
+            })
+        end)
+    end,
+})
+
+ConfigSection:Button({
+    Name = "Load Config",
+    Description = "Load settings from file.",
+    Callback = function()
+        local ok, err = VestaRS.Functions.ConfigLoad(configName)
+        pcall(function()
+            Window:Notify({
+                Title = "Config",
+                Content = ok and ("Loaded: " .. tostring(configName)) or ("Load failed: " .. tostring(err)),
+                Duration = 3,
+            })
+        end)
+    end,
+})
+
+ConfigSection:Button({
+    Name = "Delete Config",
+    Description = "Delete the named config file.",
+    Callback = function()
+        VestaRS.Functions.ConfigDelete(configName)
+        pcall(function()
+            Window:Notify({ Title = "Config", Content = "Deleted: " .. tostring(configName), Duration = 2 })
+        end)
+    end,
+})
+
+ConfigSection:Toggle({
+    Name = "Auto Load Last",
+    Description = "Load last config when script starts.",
+    Default = true,
+    Callback = function(state)
+        getgenv().VestaConfig.AutoLoad = state
+    end,
+})
+
+ConfigSection:Button({
+    Name = "Refresh / List Configs",
+    Description = "Print saved config names to console.",
+    Callback = function()
+        local list = VestaRS.Functions.ConfigList()
+        warn("[Vesta RS] configs: " .. table.concat(list, ", "))
+        pcall(function()
+            Window:Notify({ Title = "Configs", Content = table.concat(list, ", "), Duration = 4 })
+        end)
+    end,
+})
+
 Window:BuildSettings(SettingsTab)
+task.defer(function()
+    if getgenv().VestaConfig.AutoLoad ~= false then
+        local folder = getgenv().VestaConfig.Folder
+        local last = getgenv().VestaConfig.Last or "default"
+        if isfile and readfile and isfile(folder .. "/_autoload.txt") then
+            local ok, body = pcall(readfile, folder .. "/_autoload.txt")
+            if ok and type(body) == "string" and #body > 0 then
+                last = body:gsub("%s+", "")
+            end
+        end
+        pcall(VestaRS.Functions.ConfigLoad, last)
+    end
+end)
+
 task.spawn(VestaRS.Functions.CapabilityReport)
 return Window
