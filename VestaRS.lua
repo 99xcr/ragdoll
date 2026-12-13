@@ -29,7 +29,7 @@ if getgenv().VestaRS then
     for _, name in ipairs({
         "VestaBallKeep", "VestaAntiRagdoll", "VestaRunSpeed", "VestaAutoPickup",
         "VestaGuard", "VestaBallReach", "VestaDribbleEvade", "VestaKeeper",
-        "VestaBallTracker", "VestaRS/ViewEarly", "VestaRS/ViewBegin", "VestaRS/ViewEnd"
+        "VestaBallTracker", "VestaPokeFace", "VestaSpeed", "VestaRS/ViewEarly", "VestaRS/ViewBegin", "VestaRS/ViewEnd"
     }) do
         pcall(function() game:GetService("RunService"):UnbindFromRenderStep(name) end)
     end
@@ -58,7 +58,7 @@ if getgenv().VestaRS then
     task.wait(0.15)
 end
 
-local CURRENT_VERSION = "v2.0"
+local CURRENT_VERSION = "v2.4"
 
 local Services = setmetatable({}, {
     __index = function(self, Index)
@@ -574,33 +574,92 @@ function VestaRS.Functions.StartAutoPoke()
     VestaRS.AutoPoke = st
     st.Conn = RunService.Heartbeat:Connect(function(dt)
         st.Acc += dt
-        if st.Acc < VestaRS.Functions.TickGap(0.05) then return end
+        if st.Acc < 0.03 then return end
         st.Acc = 0
         local cfg = getgenv().VestaAutoPoke
         if not cfg.Enabled then return end
+        if cfg.Face == nil then cfg.Face = true end
+        if cfg.Chase == nil then cfg.Chase = true end
+        if cfg.Aggressive == nil then cfg.Aggressive = true end
         local now = os.clock()
-        if now < st.Next then return end
         local char = LocalPlayer.Character
         if not char or F.MatchPaused(char) then return end
         local bodyState = char:GetAttribute("BodyState")
         if bodyState ~= nil and bodyState ~= "Animated" then return end
         if VestaRS.TrickActive or now < (VestaRS.ShotNext or 0) then return end
-        local readyAt = LocalPlayer:GetAttribute("PokeReadyAt")
-        if type(readyAt) == "number" and readyAt > workspace:GetServerTimeNow() + 0.03 then return end
+        local root = char:FindFirstChild("Root")
+        local cm = char:FindFirstChildOfClass("ControllerManager")
+        local ball = F.GetBall()
         local target, distance = F.FindPokeTarget()
-        if not target or not distance or distance > math.min(cfg.Range + 1, 9) then
+        local maxHunt = (cfg.Range or 8.5) + (cfg.Aggressive and 4 or 2)
+        if not target or not distance or distance > maxHunt then
             st.Target, st.Seen = nil, 0
             return
         end
+        -- Face + step into the ball (standing tackle path, no slide)
+        if (cfg.Face or cfg.Chase) and root and cm and ball then
+            local bp = ball.Position
+            local bv = ball.AssemblyLinearVelocity
+            local lead = cfg.Aggressive and 0.2 or 0.12
+            local aim = Vector3.new(bp.X + bv.X * lead - root.Position.X, 0, bp.Z + bv.Z * lead - root.Position.Z)
+            if aim.Magnitude > 0.15 then
+                local dir = aim.Unit
+                if cfg.Face ~= false then
+                    cm.FacingDirection = dir
+                end
+                if cfg.Chase ~= false and distance > 1.2 then
+                    cm.MovingDirection = dir
+                    pcall(function()
+                        cm.BaseMoveSpeed = math.max(cm.BaseMoveSpeed, cfg.Aggressive and 30 or 26)
+                    end)
+                end
+            end
+        end
+        if now < st.Next then return end
+        local readyAt = LocalPlayer:GetAttribute("PokeReadyAt")
+        if type(readyAt) == "number" and readyAt > workspace:GetServerTimeNow() + 0.02 then return end
         if st.Target ~= target then
             st.Target, st.Seen = target, now
-            return
+            -- still allow near-instant poke when aggressive
+            if not cfg.Aggressive then return end
+            if now - st.Seen < 0.02 then return end
         end
-        if now - st.Seen < 0.04 or not F.PokeOpportunity(target, cfg.Range) then return end
+        if not cfg.Aggressive and now - st.Seen < 0.04 then return end
+        if not F.PokeOpportunity(target, cfg.Range or 8.5) then return end
         pcall(F.FirePoke)
-        st.Next = now + 0.35
+        -- quick second poke attempt to win 50/50s
+        if cfg.Aggressive then
+            task.delay(0.11, function()
+                if getgenv().VestaAutoPoke and getgenv().VestaAutoPoke.Enabled then
+                    pcall(F.FirePoke)
+                end
+            end)
+        end
+        st.Next = now + (cfg.Aggressive and 0.22 or 0.35)
+    end)
+    -- Render step keeps facing locked onto ball while poke is active
+    pcall(function() RunService:UnbindFromRenderStep("VestaPokeFace") end)
+    RunService:BindToRenderStep("VestaPokeFace", Enum.RenderPriority.Input.Value + 4, function()
+        local cfg = getgenv().VestaAutoPoke
+        if not (cfg and cfg.Enabled and cfg.Face ~= false) then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("Root")
+        local cm = char:FindFirstChildOfClass("ControllerManager")
+        local ball = F.GetBall()
+        if not (root and cm and ball) then return end
+        local possessor = ball:GetAttribute("Possessor")
+        local id = char:GetAttribute("DribbleId")
+        if type(possessor) ~= "number" or possessor == 0 or possessor == id then return end
+        local aim = ball.Position - root.Position
+        local flat = Vector3.new(aim.X, 0, aim.Z)
+        if flat.Magnitude < 0.2 or flat.Magnitude > 12 then return end
+        cm.FacingDirection = flat.Unit
     end)
     VestaRS.ConnectionController.Insert(st.Conn)
+    VestaRS.ConnectionController.Insert({ Disconnect = function()
+        pcall(function() RunService:UnbindFromRenderStep("VestaPokeFace") end)
+    end })
     return true
 end
 
@@ -745,6 +804,113 @@ function VestaRS.Functions.RefreshRunSpeed()
         VestaRS.Functions.StopInfiniteSprint()
     end
 end
+
+
+getgenv().VestaSpeed = getgenv().VestaSpeed or {
+    Enabled = false,
+    Jog = 1.0,
+    Sprint = 1.0,
+    JogBall = 1.0,
+    SprintBall = 1.0,
+    Back = 1.0,
+    Side = 1.0,
+    SideBall = 1.0,
+    BackBall = 1.0,
+    Strafe = 1.0,
+}
+
+function VestaRS.Functions.StopSpeedControl()
+    pcall(function() RunService:UnbindFromRenderStep("VestaSpeed") end)
+    VestaRS.SpeedBound = nil
+end
+
+function VestaRS.Functions.StartSpeedControl()
+    local F = VestaRS.Functions
+    F.StopSpeedControl()
+    VestaRS.SpeedBound = true
+    local baseSprint = F.SprintBase() or 28
+    RunService:BindToRenderStep("VestaSpeed", Enum.RenderPriority.Input.Value + 6, function()
+        local cfg = getgenv().VestaSpeed
+        if not (cfg and cfg.Enabled) then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local bodyState = char:GetAttribute("BodyState")
+        if bodyState ~= nil and bodyState ~= "Animated" then return end
+        local cm = char:FindFirstChildOfClass("ControllerManager")
+        local root = char:FindFirstChild("Root")
+        if not (cm and root) then return end
+        local md = cm.MovingDirection
+        local mag = Vector3.new(md.X, 0, md.Z).Magnitude
+        if mag < 0.05 then return end
+        local dir = Vector3.new(md.X, 0, md.Z).Unit
+        local look = root.CFrame.LookVector
+        local face = Vector3.new(look.X, 0, look.Z)
+        if face.Magnitude < 0.01 then face = dir else face = face.Unit end
+        local forward = face:Dot(dir)
+        local sideAmt = math.abs(face.X * dir.Z - face.Z * dir.X)
+
+        local ball = F.GetBall()
+        local id = char:GetAttribute("DribbleId")
+        local hasBall = ball and type(id) == "number" and ball:GetAttribute("Possessor") == id
+
+        -- sprint if moving fast relative to base or keepSprint
+        local sprinting = false
+        pcall(function()
+            local mod = F.MannequinClientModule()
+            if mod and type(mod.keepSprint) == "function" then
+                sprinting = mod.keepSprint() == true
+            end
+        end)
+        if cm.BaseMoveSpeed >= baseSprint * 0.92 then sprinting = true end
+
+        local mul = 1.0
+        if hasBall then
+            if forward < -0.35 then
+                mul = cfg.BackBall or 1
+            elseif sideAmt > 0.55 and math.abs(forward) < 0.55 then
+                mul = cfg.SideBall or cfg.Strafe or 1
+            elseif sprinting then
+                mul = cfg.SprintBall or 1
+            else
+                mul = cfg.JogBall or 1
+            end
+        else
+            if forward < -0.35 then
+                mul = cfg.Back or 1
+            elseif sideAmt > 0.55 and math.abs(forward) < 0.55 then
+                mul = cfg.Side or cfg.Strafe or 1
+            elseif sprinting then
+                mul = cfg.Sprint or 1
+            else
+                mul = cfg.Jog or 1
+            end
+        end
+        -- pure strafe key if almost no forward component
+        if sideAmt > 0.75 and math.abs(forward) < 0.25 then
+            mul = hasBall and (cfg.SideBall or cfg.Strafe or mul) or (cfg.Strafe or cfg.Side or mul)
+        end
+
+        mul = math.clamp(tonumber(mul) or 1, 1.0, 10.0)
+        if mul <= 1.001 then return end
+        local target = baseSprint * mul
+        if cm.BaseMoveSpeed < target then
+            cm.BaseMoveSpeed = target
+        end
+    end)
+    VestaRS.ConnectionController.Insert({ Disconnect = function()
+        VestaRS.Functions.StopSpeedControl()
+    end })
+end
+
+function VestaRS.Functions.RefreshSpeedControl()
+    local cfg = getgenv().VestaSpeed
+    if cfg and cfg.Enabled then
+        VestaRS.Functions.StartSpeedControl()
+    else
+        VestaRS.Functions.StopSpeedControl()
+    end
+end
+
 
 function VestaRS.Functions.SilentAimModules()
     local SA = getgenv().VestaSilentAim
@@ -3338,14 +3504,34 @@ end
 
 function VestaRS.Functions.ShotTargets(goal, lob, radius)
     local F = VestaRS.Functions
-    local targets = SilentAimState.Targets
+    local SA = SilentAimState
+    local targets = SA.Targets
     if targets and #targets > 0 then
         local list = {}
-        for _, name in ipairs(targets) do
-            local p = F.ShotPoint(goal, name, radius)
-            if p then list[#list + 1] = p end
+        if SA.RandomTargets or SA.TargetKey == "Random Goal" then
+            -- pick 1–3 random spots each shot so it varies
+            local pool = {}
+            for _, name in ipairs(targets) do
+                local p = F.ShotPoint(goal, name, radius)
+                if p then pool[#pool + 1] = p end
+            end
+            if #pool > 0 then
+                local n = math.min(#pool, math.random(1, 3))
+                for _ = 1, n do
+                    local i = math.random(1, #pool)
+                    list[#list + 1] = pool[i]
+                    table.remove(pool, i)
+                    if #pool == 0 then break end
+                end
+                return list, true
+            end
+        else
+            for _, name in ipairs(targets) do
+                local p = F.ShotPoint(goal, name, radius)
+                if p then list[#list + 1] = p end
+            end
+            if #list > 0 then return list, true end
         end
-        if #list > 0 then return list, true end
     end
     return F.ShotAutoList(goal, lob, radius), false
 end
@@ -4151,25 +4337,60 @@ function VestaRS.Functions.SetSilentTargets(value)
     local SA = getgenv().VestaSilentAim
     local list = {}
     local auto = false
+    local mode = nil
+    local function add(name)
+        if not name or type(name) ~= "string" then return end
+        if name == "Auto" or name == "Balanced" then
+            auto = true
+            mode = name
+        elseif name == "Random Goal" or name == "Random" then
+            mode = "Random Goal"
+            list = {
+                "Top Right Corner", "Top Left Corner", "Bottom Right Corner", "Bottom Left Corner",
+                "Top Center", "Bottom Center", "Upper Right", "Upper Left", "Lower Right", "Lower Left",
+                "Right Post", "Left Post", "Middle",
+            }
+        elseif name == "Only Top Corners" or name == "Top Corners" then
+            mode = "Only Top Corners"
+            list = { "Top Left Corner", "Top Right Corner" }
+        else
+            list[#list + 1] = name
+        end
+    end
     if type(value) == "table" then
         for k, v in pairs(value) do
             local name = type(v) == "string" and v or (type(k) == "string" and v == true and k) or nil
-            if name then
-                if name == "Auto" then auto = true end
-                list[#list + 1] = name
-            end
+            add(name)
         end
     elseif type(value) == "string" then
-        if value == "Auto" then auto = true end
-        list[1] = value
+        add(value)
     end
-    if auto or #list == 0 then
+    SA.TargetMode = mode or SA.TargetMode
+    if mode == "Random Goal" then
+        SA.Targets = list
+        SA.TargetKey = "Random Goal"
+        SA.RandomTargets = true
+    elseif mode == "Only Top Corners" then
+        SA.Targets = list
+        SA.TargetKey = "Only Top Corners"
+        SA.RandomTargets = false
+    elseif auto or #list == 0 then
         SA.Targets = {}
-        SA.TargetKey = "Auto"
+        SA.TargetKey = mode == "Balanced" and "Balanced" or "Auto"
+        SA.RandomTargets = false
+        if mode == "Balanced" then
+            -- balanced mix: corners + center + posts
+            SA.Targets = {
+                "Top Right Corner", "Top Left Corner", "Bottom Right Corner", "Bottom Left Corner",
+                "Top Center", "Bottom Center", "Middle", "Right Post", "Left Post",
+            }
+            SA.TargetKey = "Balanced"
+        end
     else
         table.sort(list)
         SA.Targets = list
         SA.TargetKey = table.concat(list, ",")
+        SA.RandomTargets = false
     end
     table.clear(VestaRS.ShotCache)
 end
@@ -6612,6 +6833,290 @@ function VestaRS.Functions.StartESP()
     return true
 end
 
+
+-- ===================== Streamer Mode =====================
+getgenv().VestaStreamer = getgenv().VestaStreamer or {
+    Enabled = false,
+    Hidden = false,
+    ShakeSens = 1.35,
+}
+
+function VestaRS.Functions.HideLibraryFloat()
+    pcall(function()
+        local win = VestaRS.UIController and VestaRS.UIController.Window
+        if not win then return end
+        if win.FloatButton then
+            win.FloatButton.Visible = false
+        end
+        -- common lib patterns
+        for _, d in ipairs(game:GetService("CoreGui"):GetDescendants()) do
+            if d:IsA("TextButton") or d:IsA("ImageButton") then
+                local n = string.lower(d.Name)
+                if n:find("float") or n:find("minimize") or n:find("toggle") then
+                    if d.Text == "" or #tostring(d.Text) < 3 then
+                        -- leave alone
+                    end
+                end
+            end
+        end
+    end)
+end
+
+function VestaRS.Functions.DestroyStreamerPill()
+    local p = VestaRS.StreamerPill
+    VestaRS.StreamerPill = nil
+    if p then pcall(function() p:Destroy() end) end
+end
+
+function VestaRS.Functions.ShowStreamerPill()
+    local F = VestaRS.Functions
+    F.DestroyStreamerPill()
+    local guiParent
+    pcall(function()
+        if gethui then guiParent = gethui() end
+    end)
+    if not guiParent then
+        pcall(function() guiParent = game:GetService("CoreGui") end)
+    end
+    if not guiParent then
+        guiParent = LocalPlayer:WaitForChild("PlayerGui")
+    end
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "VestaStreamerPill"
+    sg.ResetOnSpawn = false
+    sg.DisplayOrder = 1000
+    sg.IgnoreGuiInset = true
+    sg.Parent = guiParent
+
+    local pill = Instance.new("TextButton")
+    pill.Name = "Pill"
+    pill.AnchorPoint = Vector2.new(0.5, 1)
+    pill.Position = UDim2.new(0.5, 0, 1, -28)
+    pill.Size = UDim2.fromOffset(118, 34)
+    pill.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+    pill.BackgroundTransparency = 0.15
+    pill.Text = "vesta"
+    pill.Font = Enum.Font.GothamMedium
+    pill.TextSize = 15
+    pill.TextColor3 = Color3.fromRGB(235, 235, 235)
+    pill.AutoButtonColor = true
+    pill.Parent = sg
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+    local stroke = Instance.new("UIStroke", pill)
+    stroke.Color = Color3.fromRGB(200, 200, 200)
+    stroke.Thickness = 1
+    stroke.Transparency = 0.55
+
+    -- invisible in streamer mode until shake reveals
+    local S = getgenv().VestaStreamer
+    if S.Enabled and S.Hidden then
+        pill.Visible = false
+        sg.Enabled = true
+    else
+        pill.Visible = true
+    end
+
+    pill.MouseButton1Click:Connect(function()
+        F.StreamerReveal()
+    end)
+
+    VestaRS.StreamerPill = sg
+    VestaRS.StreamerPillBtn = pill
+    return pill
+end
+
+function VestaRS.Functions.StreamerSetPillVisible(on)
+    local pill = VestaRS.StreamerPillBtn
+    local sg = VestaRS.StreamerPill
+    if pill then pill.Visible = on and true or false end
+    if sg then sg.Enabled = true end
+end
+
+function VestaRS.Functions.StreamerHideUI()
+    local S = getgenv().VestaStreamer
+    S.Hidden = true
+    pcall(function()
+        local win = VestaRS.UIController and VestaRS.UIController.Window
+        if win then
+            if type(win.SetVisible) == "function" then
+                win:SetVisible(false)
+            elseif win.Visible ~= nil then
+                win.Visible = false
+            elseif win.Frame then
+                win.Frame.Visible = false
+            end
+            if win.FloatButton then win.FloatButton.Visible = false end
+        end
+    end)
+    -- Hide any Blossom/Vesta main frames from lib
+    pcall(function()
+        local parents = {}
+        pcall(function() table.insert(parents, game:GetService("CoreGui")) end)
+        pcall(function() if gethui then table.insert(parents, gethui()) end end)
+        pcall(function() table.insert(parents, LocalPlayer:FindFirstChildOfClass("PlayerGui")) end)
+        for _, parent in ipairs(parents) do
+            if parent then
+                for _, ch in ipairs(parent:GetChildren()) do
+                    if ch:IsA("ScreenGui") and ch.Name ~= "VestaStreamerPill" then
+                        local n = string.lower(ch.Name)
+                        if n:find("blossom") or n:find("vesta") or n:find("window") then
+                            if ch.Name ~= "VestaStreamerPill" then
+                                ch.Enabled = false
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    VestaRS.Functions.HideLibraryFloat()
+    VestaRS.Functions.ShowStreamerPill()
+    VestaRS.Functions.StreamerSetPillVisible(false) -- invisible while streaming
+end
+
+function VestaRS.Functions.StreamerReveal()
+    local S = getgenv().VestaStreamer
+    S.Hidden = false
+    pcall(function()
+        local parents = {}
+        pcall(function() table.insert(parents, game:GetService("CoreGui")) end)
+        pcall(function() if gethui then table.insert(parents, gethui()) end end)
+        pcall(function() table.insert(parents, LocalPlayer:FindFirstChildOfClass("PlayerGui")) end)
+        for _, parent in ipairs(parents) do
+            if parent then
+                for _, ch in ipairs(parent:GetChildren()) do
+                    if ch:IsA("ScreenGui") and ch.Name ~= "VestaStreamerPill" then
+                        local n = string.lower(ch.Name)
+                        if n:find("blossom") or n:find("vesta") or n:find("window") then
+                            ch.Enabled = true
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    pcall(function()
+        local win = VestaRS.UIController and VestaRS.UIController.Window
+        if win then
+            if type(win.SetVisible) == "function" then
+                win:SetVisible(true)
+            elseif win.Visible ~= nil then
+                win.Visible = true
+            elseif win.Frame then
+                win.Frame.Visible = true
+            end
+        end
+    end)
+    VestaRS.Functions.ShowStreamerPill()
+    VestaRS.Functions.StreamerSetPillVisible(true)
+    -- brief visible pill then optional re-hide only if streamer still wants manual hide via toggle
+end
+
+function VestaRS.Functions.SetStreamerMode(on)
+    local S = getgenv().VestaStreamer
+    local F = VestaRS.Functions
+    S.Enabled = on == true
+    if on then
+        -- disable ESP for stream safety
+        local E = getgenv().VestaESP
+        if E then
+            E.Enabled = false
+            pcall(F.StopESP)
+        end
+        local T = getgenv().VestaTracker
+        if T then
+            T.Enabled = false
+            pcall(F.StopBallTracker)
+        end
+        F.StreamerHideUI()
+        F.StartShakeListen()
+        pcall(function()
+            local win = VestaRS.UIController and VestaRS.UIController.Window
+            if win and win.Notify then
+                win:Notify({ Title = "Streamer Mode", Content = "ESP off · UI hidden · shake device to show", Duration = 4 })
+            end
+        end)
+    else
+        F.StopShakeListen()
+        F.StreamerReveal()
+        F.DestroyStreamerPill()
+    end
+end
+
+function VestaRS.Functions.StopShakeListen()
+    local st = VestaRS.ShakeState
+    VestaRS.ShakeState = nil
+    if st then
+        if st.Conn then pcall(function() st.Conn:Disconnect() end) end
+        if st.Input then pcall(function() st.Input:Disconnect() end) end
+    end
+end
+
+function VestaRS.Functions.StartShakeListen()
+    local F = VestaRS.Functions
+    F.StopShakeListen()
+    local UIS = Services.UserInputService
+    local st = { Last = 0, Smooth = Vector3.zero }
+    VestaRS.ShakeState = st
+
+    -- Mobile accelerometer shake
+    pcall(function()
+        if UIS.AccelerometerEnabled then
+            st.Conn = RunService.Heartbeat:Connect(function()
+                local S = getgenv().VestaStreamer
+                if not (S and S.Enabled and S.Hidden) then return end
+                local ok, acc = pcall(function() return UIS:GetDeviceAcceleration() end)
+                if not ok or typeof(acc) ~= "Vector3" then return end
+                local delta = (acc - st.Smooth).Magnitude
+                st.Smooth = st.Smooth:Lerp(acc, 0.2)
+                local sens = S.ShakeSens or 1.35
+                if delta > sens then
+                    local now = os.clock()
+                    if now - st.Last > 1.2 then
+                        st.Last = now
+                        F.StreamerReveal()
+                        -- auto-hide again after a few seconds so stream stays clean
+                        task.delay(8, function()
+                            if getgenv().VestaStreamer and getgenv().VestaStreamer.Enabled then
+                                F.StreamerHideUI()
+                            end
+                        end)
+                    end
+                end
+            end)
+        end
+    end)
+
+    -- Fallback: triple-tap screen corner / keyboard RightShift
+    st.Input = UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        local S = getgenv().VestaStreamer
+        if not (S and S.Enabled) then return end
+        if input.KeyCode == Enum.KeyCode.RightShift then
+            if S.Hidden then F.StreamerReveal() else F.StreamerHideUI() end
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            -- triple tap top-right to reveal
+            local pos = input.Position
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local vp = cam.ViewportSize
+            if pos.X > vp.X * 0.75 and pos.Y < vp.Y * 0.2 then
+                local now = os.clock()
+                st.Taps = (st.Taps or 0)
+                if now - (st.TapAt or 0) > 0.9 then st.Taps = 0 end
+                st.TapAt = now
+                st.Taps += 1
+                if st.Taps >= 3 then
+                    st.Taps = 0
+                    if S.Hidden then F.StreamerReveal() else F.StreamerHideUI() end
+                end
+            end
+        end
+    end)
+end
+
 local function fetchSource(url)
     local ok, body = pcall(function() return game:HttpGet(url) end)
     if ok and type(body) == "string" and #body > 0 then return body end
@@ -6674,10 +7179,77 @@ local KeeperTab = Window:Tab({
     Icon = "lucide:shield-half",
 })
 
+local DefenceTab = Window:Tab({
+    Name = "Defence",
+    Icon = "lucide:shield",
+})
+
 VestaRS.UIController.Tabs.Combat = CombatTab
 VestaRS.UIController.Tabs.Player = PlayerTab
 VestaRS.UIController.Tabs.Ball = BallTab
 VestaRS.UIController.Tabs.Keeper = KeeperTab
+VestaRS.UIController.Tabs.Defence = DefenceTab
+
+local DefenceSection = DefenceTab:Section({
+    Name = "Defence",
+    Icon = "lucide:shield",
+    Side = 1,
+})
+
+DefenceSection:Button({
+    Name = "Defend (No Slide)",
+    Description = "Standing poke + reach + guard to win the ball without sliding.",
+    Callback = function()
+        VestaRS.Functions.ApplyDefendPreset()
+    end,
+})
+
+DefenceSection:Toggle({
+    Name = "Auto Poke",
+    Description = "Standing steals when close to the ball carrier.",
+    Default = false,
+    Callback = function(state)
+        local AP = getgenv().VestaAutoPoke
+        AP.Enabled = state
+        if state then
+            AP.Face = true
+            AP.Chase = true
+            AP.Aggressive = true
+            AP.Range = math.max(AP.Range or 8.5, 9)
+            VestaRS.Functions.StartAutoPoke()
+        else
+            VestaRS.Functions.StopAutoPoke()
+        end
+    end,
+})
+
+DefenceSection:Toggle({
+    Name = "Auto Guard",
+    Description = "Hold defensive position in front of the attacker.",
+    Default = false,
+    Callback = function(state)
+        local G = getgenv().VestaGuard
+        G.Enabled = state
+        if state then
+            VestaRS.Functions.StartGuard()
+        else
+            VestaRS.Functions.StopGuard()
+        end
+    end,
+})
+
+DefenceSection:Toggle({
+    Name = "Ball Reach",
+    Description = "Slightly longer standing reach on the ball.",
+    Default = false,
+    Callback = function(state)
+        getgenv().VestaReach.Enabled = state
+        if state then
+            getgenv().VestaReach.Add = math.max(getgenv().VestaReach.Add or 3, 3.5)
+        end
+        VestaRS.Functions.ApplyBallReach()
+    end,
+})
 
 local SilentAimSection = CombatTab:Section({
     Name = "Silent Aim",
@@ -6688,7 +7260,12 @@ local SilentAimSection = CombatTab:Section({
 SilentAimSection:Dropdown({
     Name = "Silent Aim Target",
     Description = "Where in the goal shots are aimed.",
-    Options = { "Auto", "Top Right Corner", "Bottom Right Corner", "Top Left Corner", "Bottom Left Corner", "Top Center", "Bottom Center", "Upper Right", "Upper Left", "Lower Right", "Lower Left", "Right Post", "Left Post", "Middle" },
+    Options = {
+        "Auto", "Balanced", "Random Goal", "Only Top Corners",
+        "Top Right Corner", "Bottom Right Corner", "Top Left Corner", "Bottom Left Corner",
+        "Top Center", "Bottom Center", "Upper Right", "Upper Left", "Lower Right", "Lower Left",
+        "Right Post", "Left Post", "Middle",
+    },
     Default = { "Auto" },
     Multi = true,
     Callback = function(value)
@@ -7666,7 +8243,86 @@ CooldownSection:Toggle({
     end,
 })
 
+
+Window:Category("Main")
+local SpeedTab = Window:Tab({
+    Name = "Speed",
+    Icon = "lucide:gauge",
+})
+VestaRS.UIController.Tabs.Speed = SpeedTab
+
+local SpeedSection = SpeedTab:Section({
+    Name = "Movement Speed",
+    Icon = "lucide:gauge",
+    Side = 1,
+})
+
+SpeedSection:Toggle({
+    Name = "Speed Control",
+    Description = "Enable custom movement speed multipliers.",
+    Default = false,
+    Callback = function(state)
+        getgenv().VestaSpeed.Enabled = state
+        VestaRS.Functions.RefreshSpeedControl()
+    end,
+})
+
+local function speedSlider(name, key, desc)
+    SpeedSection:Slider({
+        Name = name,
+        Description = desc,
+        Min = 10,
+        Max = 100,
+        Suffix = "x",
+        Default = 10,
+        Decimals = 0,
+        Callback = function(value)
+            -- UI libs often use ints; map 10–100 -> 1.0–10.0
+            getgenv().VestaSpeed[key] = math.clamp(value / 10, 1.0, 10.0)
+            if getgenv().VestaSpeed.Enabled then
+                VestaRS.Functions.RefreshSpeedControl()
+            end
+        end,
+    })
+end
+
+-- Prefer decimal if library supports; also provide 1–10 style via /10
+-- Re-define with Min 1 Max 10 if possible
+local function speedSlider10(name, key, desc)
+    local ok = pcall(function()
+        SpeedSection:Slider({
+            Name = name,
+            Description = desc,
+            Min = 1.0,
+            Max = 10.0,
+            Default = 1.0,
+            Suffix = "x",
+            Decimals = 1,
+            Callback = function(value)
+                getgenv().VestaSpeed[key] = math.clamp(tonumber(value) or 1, 1.0, 10.0)
+                if getgenv().VestaSpeed.Enabled then
+                    VestaRS.Functions.RefreshSpeedControl()
+                end
+            end,
+        })
+    end)
+    if not ok then
+        speedSlider(name, key, desc)
+    end
+end
+
+speedSlider10("Jog Speed", "Jog", "Walking / jog without the ball.")
+speedSlider10("Sprint Speed", "Sprint", "Sprinting without the ball.")
+speedSlider10("Jog With Ball", "JogBall", "Jog while dribbling.")
+speedSlider10("Sprint With Ball", "SprintBall", "Sprint while dribbling.")
+speedSlider10("Back Speed", "Back", "Moving backwards without the ball.")
+speedSlider10("Side Speed", "Side", "Sideways movement without the ball.")
+speedSlider10("Side With Ball", "SideBall", "Sideways while dribbling.")
+speedSlider10("Back With Ball", "BackBall", "Backwards while dribbling.")
+speedSlider10("Strafe Speed", "Strafe", "Pure strafe movement speed.")
+
 Window:Category("Settings")
+
 
 local SettingsTab = Window:Tab({
     Name = "Settings",
@@ -7697,6 +8353,66 @@ PresetSection:Button({
         VestaRS.Functions.ApplyBestDribble()
     end,
 })
+
+function VestaRS.Functions.ApplyDefendPreset()
+    local F = VestaRS.Functions
+    -- Standing steals that beat most dribbles (no slide)
+    local AP = getgenv().VestaAutoPoke
+    AP.Enabled = true
+    AP.Range = 9
+    AP.Face = true
+    AP.Chase = true
+    AP.Aggressive = true
+    pcall(F.StartAutoPoke)
+
+    local R = getgenv().VestaReach
+    R.Enabled = true
+    R.Add = 3.5
+    pcall(F.ApplyBallReach)
+
+    local G = getgenv().VestaGuard
+    G.Enabled = true
+    G.Distance = 7
+    G.Predict = 0.4
+    G.Engage = 26
+    pcall(F.StartGuard)
+
+    pcall(function()
+        F.SetAntiTackle(false)
+        F.SetInstantGetUp(true)
+    end)
+
+    local SP = getgenv().VestaSprint
+    SP.Auto = true
+    SP.Boost = 1.05
+    pcall(F.StartAutoSprint)
+    pcall(F.RefreshRunSpeed)
+
+    local NC = getgenv().VestaNoCooldown
+    NC.Enabled = true
+    pcall(F.StartNoCooldown)
+
+    local E = getgenv().VestaESP
+    if E then
+        E.Enabled = true
+        E.Ball = true
+        E.Players = true
+        E.Names = true
+        pcall(F.StartESP)
+    end
+
+    -- Don't force god dribble while defending
+    local AD = getgenv().VestaAutoDribble
+    if AD then AD.God = false end
+
+    pcall(function()
+        if Window and Window.Notify then
+            Window:Notify({ Title = "Defend", Content = "Standing steals + guard — no slide needed", Duration = 4 })
+        end
+    end)
+    warn("[Vesta RS] Defend preset on")
+end
+
 
 local PerfSection = SettingsTab:Section({
     Name = "Performance",
@@ -7889,7 +8605,64 @@ ConfigSection:Button({
     end,
 })
 
+
+local StreamerSection = SettingsTab:Section({
+    Name = "Streamer Mode",
+    Icon = "lucide:video",
+    Side = 2,
+})
+
+StreamerSection:Toggle({
+    Name = "Streamer Mode",
+    Description = "Hides ESP + UI. Shake device (or RightShift) to show hub. Pill says vesta.",
+    Default = false,
+    Callback = function(state)
+        VestaRS.Functions.SetStreamerMode(state)
+    end,
+})
+
+StreamerSection:Slider({
+    Name = "Shake Sensitivity",
+    Description = "Lower = easier shake reveal.",
+    Min = 50,
+    Max = 250,
+    Suffix = "%",
+    Default = 135,
+    Callback = function(value)
+        getgenv().VestaStreamer.ShakeSens = value / 100
+    end,
+})
+
+StreamerSection:Button({
+    Name = "Hide Hub Now",
+    Description = "Hide UI + show invisible vesta pill until shake.",
+    Callback = function()
+        getgenv().VestaStreamer.Enabled = true
+        VestaRS.Functions.SetStreamerMode(true)
+    end,
+})
+
+StreamerSection:Button({
+    Name = "Show Hub Now",
+    Description = "Force reveal hub and vesta pill.",
+    Callback = function()
+        VestaRS.Functions.StreamerReveal()
+    end,
+})
+
+-- Always create the medium pill (visible only when not fully hidden)
+task.defer(function()
+    VestaRS.Functions.ShowStreamerPill()
+    local S = getgenv().VestaStreamer
+    if S and S.Enabled and S.Hidden then
+        VestaRS.Functions.StreamerSetPillVisible(false)
+    else
+        VestaRS.Functions.StreamerSetPillVisible(true)
+    end
+end)
+
 Window:BuildSettings(SettingsTab)
+
 task.defer(function()
     if getgenv().VestaConfig.AutoLoad ~= false then
         local folder = getgenv().VestaConfig.Folder
